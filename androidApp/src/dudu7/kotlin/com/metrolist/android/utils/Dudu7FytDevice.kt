@@ -11,7 +11,7 @@ internal fun Context.isDudu7FytDevice(): Boolean {
         runCatching {
             @Suppress("DEPRECATION")
             val info = packageManager.getApplicationInfo(packageName, 0)
-            (info.flags and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+            info.enabled
         }.getOrDefault(false)
     }
 }

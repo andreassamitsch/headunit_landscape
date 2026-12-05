@@ -125,8 +125,8 @@ internal fun Dudu7RadioEntry(playerConnection: PlayerConnection, onNavigate: (St
                         }
                         TextButton(onClick = {
                             when (tab) {
-                                "QUEUE" -> { current?.stop(); selectedTab = tab }
-                                "WEBRADIO" -> { if (fmSelected) current?.stop(); selectedTab = tab }
+                                "QUEUE" -> { current?.activateMusic(playerConnection::play); selectedTab = tab }
+                                "WEBRADIO" -> { selectedTab = tab; current?.activateWebRadio(favourites) }
                                 "PHYSICAL_RADIO" -> { selectedTab = tab; current?.startFm() }
                                 else -> { open = false; onNavigate(tab) }
                             }
@@ -302,7 +302,7 @@ private fun Dudu7MusicPane(
         }
     }
     val artwork = when {
-        fmSelected -> fmNowPlaying.coverUrl ?: fmArtwork
+        fmSelected -> fmNowPlaying.coverUrl?.takeIf { fmNowPlaying.stationName.equals(fm?.displayStation, ignoreCase = true) } ?: fmArtwork
         radioActive -> radio.artwork?.takeIf { it.isNotBlank() }
         else -> song?.thumbnail
     }

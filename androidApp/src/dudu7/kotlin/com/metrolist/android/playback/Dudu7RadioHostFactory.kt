@@ -85,11 +85,18 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
     private var suppressMusicCallback = false
     private var released = false
     private var orderedStations: List<RadioStation> = emptyList()
+    private var lastWebStation: RadioStation? = null
+    private var resumeMusicAfterRadio = false
+    private val sourcePrefs = dependencies.context.getSharedPreferences("dudu7_source_playback", android.content.Context.MODE_PRIVATE)
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (!_active.value || fmOwned || player !== radioPlayer) return
             val station = orderedStations.getOrNull(player.currentMediaItemIndex)
+            if (station != null && station != lastWebStation) {
+                lastWebStation = station
+                sourcePrefs.edit().putString("last_webradio_media_id", station.mediaId).apply()
+            }
             _state.value = _state.value.copy(
                 stationId = station?.uuid,
                 stationName = station?.name,
@@ -104,6 +111,26 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
             if (!_active.value || fmOwned) return
             _state.value = _state.value.copy(playing = false, loading = false, error = error.errorCodeName)
         }
+    }
+
+    fun activateWebRadio(favourites: List<RadioStation>) {
+        val eligible = favourites.filter { isPreviewWebRadioUrl(it.streamUrl) }
+        val lastId = sourcePrefs.getString("last_webradio_media_id", null)
+        val station = lastWebStation?.takeIf { isPreviewWebRadioUrl(it.streamUrl) }
+            ?: eligible.firstOrNull { it.mediaId == lastId }
+            ?: eligible.firstOrNull()
+        if (station != null) play(station, favourites) else stop()
+    }
+
+    fun activateMusic(resume: () -> Unit) {
+        val shouldResume = resumeMusicAfterRadio
+        resumeMusicAfterRadio = false
+        stop()
+        if (shouldResume) resume()
+    }
+
+    private fun rememberMusicState() {
+        if (!_active.value && !fmOwned) resumeMusicAfterRadio = dependencies.musicPlayer.playWhenReady
     }
 
     fun play(station: RadioStation, favourites: List<RadioStation>) {
@@ -121,6 +148,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
                     _state.value = _state.value.copy(loading = false, error = "Lokale Wiedergabe ist gerade nicht verfügbar.")
                     return@launch
                 }
+                rememberMusicState()
                 stopFm()
                 fmShutdown?.join()
                 if (released || !dependencies.canUseLocalRadio()) return@launch
@@ -144,6 +172,8 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
                         radioPlayer = it
                     }
                 orderedStations = stations
+                lastWebStation = station
+                sourcePrefs.edit().putString("last_webradio_media_id", station.mediaId).apply()
                 player.pause()
                 player.stop()
                 player.setMediaItems(stations.map(RadioStation::toMediaItem), start, C.TIME_UNSET)
@@ -175,6 +205,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
                 dependencies.awaitMusicRestore()
                 fmShutdown?.join()
                 if (released || !dependencies.canUseLocalRadio()) return@launch
+                rememberMusicState()
                 stopWeb()
                 _state.value = Dudu7WebRadioState()
                 suppressMusicCallback = true
