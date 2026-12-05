@@ -30,5 +30,6 @@ internal data class Dudu7RadioHostDependencies(
     val awaitMusicRestore: suspend () -> Unit,
     val canUseLocalRadio: () -> Boolean,
     val pauseMusic: () -> Unit,
+    val setRadioOutputBlocked: (Boolean) -> Unit,
     val onSourceChanged: (Boolean) -> Unit,
 )

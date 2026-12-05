@@ -401,6 +401,7 @@ class ExoPlaybackPlayer(
     private val offloadSleepStallTracker = OffloadSleepStallTracker()
     private val progressWatchdog = PlaybackProgressWatchdog()
     private var audioOutputEnabled = true
+    private var dudu7OutputBlocked = false
     private var outputRecoveryState = AudioOutputRecoveryState()
     private val a2dpMonitor = BluetoothA2dpMonitor(this.context) { maybeRecoverAudioOutput(a2dpStateChanged = true) }
 
@@ -1225,6 +1226,11 @@ class ExoPlaybackPlayer(
 
     override fun applyAudioPreferences() {
         normalizationProcessors.values.forEach { it.refreshGain() }
+        applyPlaybackGains()
+    }
+
+    internal fun setDudu7OutputBlocked(blocked: Boolean) {
+        dudu7OutputBlocked = blocked
         applyPlaybackGains()
     }
 
@@ -2102,14 +2108,14 @@ class ExoPlaybackPlayer(
         nextPlayer?.let { updateOffloadPreferences(it) }
         exo.volume =
             playbackOutputGain(
-                effectivePlaybackVolume(_volume.value, audioOutputEnabled),
+                effectivePlaybackVolume(_volume.value, audioOutputEnabled && !dudu7OutputBlocked),
                 sleepTimerGain,
                 transitionGain,
             )
         nextPlayer?.let { player ->
             player.volume =
                 playbackOutputGain(
-                    effectivePlaybackVolume(_volume.value, audioOutputEnabled),
+                    effectivePlaybackVolume(_volume.value, audioOutputEnabled && !dudu7OutputBlocked),
                     sleepTimerGain,
                     nextTransitionGain,
                 )

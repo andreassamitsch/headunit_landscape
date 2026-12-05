@@ -803,6 +803,7 @@ class MusicService :
                     player.pause()
                     savePlaybackState()
                 },
+                setRadioOutputBlocked = { blocked -> (player as? ExoPlaybackPlayer)?.setDudu7OutputBlocked(blocked) },
                 onSourceChanged = { radioActive ->
                     session.setMediaButtonPreferences(
                         if (radioActive) emptyList() else listOf(

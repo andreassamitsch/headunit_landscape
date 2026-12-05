@@ -48,6 +48,8 @@ internal fun Dudu7RadioEntry(playerConnection: PlayerConnection) {
     val host by Dudu7RadioRegistry.host.collectAsState()
     val current = host
     val radio = if (current != null) current.state.collectAsState().value else Dudu7WebRadioState()
+    val fmSelected = current?.fmSelected?.collectAsState()?.value == true
+    val fm = current?.fmState?.collectAsState()?.value
     val store = remember(context) { RadioStationStore.get(context) }
     val favourites by store.stations.collectAsState()
     var query by remember { mutableStateOf("") }
@@ -63,12 +65,27 @@ internal fun Dudu7RadioEntry(playerConnection: PlayerConnection) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (current == null) Text("Wiedergabedienst wird verbunden …")
+                if (current?.fmAvailable == true) {
+                    TextButton(onClick = { current.startFm() }, enabled = !fmSelected) { Text("FM – Gerätetest") }
+                }
+                if (fmSelected && fm != null) {
+                    Text(fm.displayStation + " · " + fm.frequency + " MHz")
+                    Text(fm.rt)
+                    fm.error?.let { Text(it) }
+                    Row {
+                        TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.step(false) }) { Text("− 0,1") }
+                        TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.step(true) }) { Text("+ 0,1") }
+                    }
+                    fm.presets.take(8).forEach { preset ->
+                        TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.tunePreset(preset) }) { Text(preset.name) }
+                    }
+                }
                 radio.stationName?.let { Text(it + if (radio.loading) " · Laden …" else if (radio.playing) " · Live" else " · Pause") }
                 radio.error?.let { Text(it) }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { current?.adjacent(false) }, enabled = radio.stationId != null) { Text("Zurück") }
-                    TextButton(onClick = { current?.toggle() }, enabled = radio.stationId != null) { Text(if (radio.playing) "Pause" else "Play") }
-                    TextButton(onClick = { current?.adjacent(true) }, enabled = radio.stationId != null) { Text("Weiter") }
+                    TextButton(onClick = { current?.adjacent(false) }, enabled = fmSelected || radio.stationId != null) { Text("Zurück") }
+                    TextButton(onClick = { current?.toggle() }, enabled = fmSelected || radio.stationId != null) { Text(if (if (fmSelected) fm?.isMuted == false else radio.playing) "Pause" else "Play") }
+                    TextButton(onClick = { current?.adjacent(true) }, enabled = fmSelected || radio.stationId != null) { Text("Weiter") }
                     TextButton(onClick = { current?.stop() }, enabled = current != null) { Text("Stop") }
                 }
                 OutlinedTextField(
