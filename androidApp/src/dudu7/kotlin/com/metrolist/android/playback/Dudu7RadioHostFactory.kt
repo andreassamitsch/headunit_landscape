@@ -117,6 +117,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
                         radioPlayer = it
                     }
                 orderedStations = stations
+                player.pause()
                 player.stop()
                 player.setMediaItems(stations.map(RadioStation::toMediaItem), start, C.TIME_UNSET)
                 player.repeatMode = Player.REPEAT_MODE_OFF
@@ -157,7 +158,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
         if (target !in orderedStations.indices) return
         _state.value = _state.value.copy(error = null)
         player.seekToDefaultPosition(target)
-        player.prepare()
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
         player.play()
     }
 
@@ -168,6 +169,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
             pending?.cancel()
             pending = null
         }
+        radioPlayer?.pause()
         radioPlayer?.stop()
         if (_active.value) {
             dependencies.session.setPlayer(dependencies.musicPlayer)

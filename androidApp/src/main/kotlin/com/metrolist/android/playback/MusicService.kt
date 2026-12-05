@@ -841,7 +841,7 @@ class MusicService :
                 }
             val playbackRequired =
                 combine(
-                    combine(localPlaybackRequired, dudu7RadioHost.active) { music, radio -> music || radio },
+                    if (dudu7RadioHost === NoDudu7RadioHost) localPlaybackRequired else combine(localPlaybackRequired, dudu7RadioHost.active) { music, radio -> music || radio },
                     isPlaybackLoading,
                     castManager.state,
                     AndroidDeviceConnect.manager.state,

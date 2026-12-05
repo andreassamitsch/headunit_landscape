@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -60,7 +59,9 @@ internal fun Dudu7RadioEntry(playerConnection: PlayerConnection) {
         onDismissRequest = { open = false },
         title = { Text("WebRadio – KMP Preview") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (current == null) Text("Wiedergabedienst wird verbunden …")
                 radio.stationName?.let { Text(it + if (radio.loading) " · Laden …" else if (radio.playing) " · Live" else " · Pause") }
                 radio.error?.let { Text(it) }
@@ -96,23 +97,21 @@ internal fun Dudu7RadioEntry(playerConnection: PlayerConnection) {
                     },
                 ) { Text(if (searching) "Suche …" else "Suchen") }
                 searchError?.let { Text(it) }
-                Text("Favoriten")
-                LazyColumn(Modifier.heightIn(max = 220.dp)) {
-                    items(favourites, key = { it.uuid }) { station ->
-                        RadioPreviewStationRow(station, current != null, true,
-                            onPlay = { current?.play(station, favourites) },
-                            onSave = { store.remove(station.uuid) })
                     }
                 }
+                item { Text("Favoriten") }
+                items(favourites, key = { "fav:" + it.uuid }) { station ->
+                    RadioPreviewStationRow(station, current != null, true,
+                        onPlay = { current?.play(station, favourites) },
+                        onSave = { store.remove(station.uuid) })
+                }
                 if (results.isNotEmpty()) {
-                    Text("Suchergebnisse")
-                    LazyColumn(Modifier.heightIn(max = 220.dp)) {
-                        items(results, key = { it.uuid }) { station ->
-                            val saved = favourites.any { it.uuid == station.uuid }
-                            RadioPreviewStationRow(station, current != null, saved,
-                                onPlay = { current?.play(station, favourites) },
-                                onSave = { if (saved) store.remove(station.uuid) else store.addOrUpdate(station) })
-                        }
+                    item { Text("Suchergebnisse") }
+                    items(results, key = { "result:" + it.uuid }) { station ->
+                        val saved = favourites.any { it.uuid == station.uuid }
+                        RadioPreviewStationRow(station, current != null, saved,
+                            onPlay = { current?.play(station, favourites) },
+                            onSave = { if (saved) store.remove(station.uuid) else store.addOrUpdate(station) })
                     }
                 }
             }
