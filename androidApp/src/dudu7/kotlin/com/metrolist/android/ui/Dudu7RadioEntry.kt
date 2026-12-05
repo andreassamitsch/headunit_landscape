@@ -297,7 +297,7 @@ private fun Dudu7MusicPane(
         if (fmSelected && fm != null) {
             fmArtwork = ReliableFmStationLogoResolver.resolve(
                 context, fm.displayStation, fm.frequency, fm.pi, fm.ecc,
-                listOf(fm.frequency) + fm.alternativeFrequencies,
+                allFrequencies = listOf(fm.frequency) + fm.alternativeFrequencies,
             )
         }
     }

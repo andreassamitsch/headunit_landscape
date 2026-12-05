@@ -14,6 +14,7 @@ class CandidateGateTest(unittest.TestCase):
             badging = "package: name='com.metrolist.music.dudu7.debug' versionCode='1370093' versionName='14.1.0'"
             signature = "Signer #1 certificate SHA-256 digest: " + CERT
             self.assertEqual(verify(apk, badging, signature, 1370092)["versionCode"], 1370093)
+            self.assertEqual(verify(apk, badging, "V2 Signer: certificate SHA-256 digest: " + CERT, 1370092)["versionCode"], 1370093)
             for args in [
                 (badging.replace("dudu7.debug", "dudu7.kmp.preview.debug"), signature, 1370092),
                 (badging, signature, 1370093),

@@ -72,16 +72,17 @@ jobs:
             repository: ${{ github.repository }}
             ref: ${{ needs.import.outputs.commit }}
             package: com.metrolist.music.debug
-          - variant: dudu7-preview
+          - variant: dudu7-device-test
             repository: ${{ github.repository }}
             ref: ${{ needs.import.outputs.commit }}
-            package: com.metrolist.music.dudu7.kmp.preview.debug
+            package: com.metrolist.music.dudu7.debug
     steps:
       - uses: actions/checkout@v6
         with:
           repository: ${{ matrix.repository }}
           ref: ${{ matrix.ref }}
           persist-credentials: false
+          fetch-depth: ${{ matrix.variant == 'dudu7-device-test' && 0 || 1 }}
           submodules: recursive
       - uses: actions/setup-java@v5
         with:
@@ -91,6 +92,25 @@ jobs:
         with:
           packages: platform-tools
       - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare existing Dudu7 debug signing identity (test artifact only)
+        if: matrix.variant == 'dudu7-device-test'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          # Reuse the same legacy persistent debug signer used for 13.7.83.
+          # The file is never committed, logged, or uploaded.
+          keyfile="$RUNNER_TEMP/dudu7-legacy-test.keystore"
+          git show e1d64136c9321bb5202fc36674dcbbc406784b33:app/persistent-debug.keystore > "$keyfile"
+          cert=$(keytool -exportcert -keystore "$keyfile" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          test "$cert" = '138bf5c8338174eb09a847b7a1e60462b6ca1a108b04d512cc79fcfc150a06ee'
+          {
+            echo "KEYSTORE_PATH=$keyfile"
+            echo "KEYSTORE_PASSWORD=android"
+            echo "KEY_ALIAS=androiddebugkey"
+            echo "KEY_PASSWORD=android"
+            echo "DUDU7_VERSION_CODE=$((1410000 + GITHUB_RUN_NUMBER))"
+          } >> "$GITHUB_ENV"
       - name: Build and unit-test Android variant
         env:
           VARIANT: ${{ matrix.variant }}
@@ -100,7 +120,7 @@ jobs:
           set -euo pipefail
           chmod +x gradlew
           args=()
-          if [[ "$VARIANT" == dudu7-* ]]; then args+=(-Pdudu7Preview=true); fi
+          if [[ "$VARIANT" == "dudu7-device-test" ]]; then args+=(-Pdudu7Candidate=true "-Pdudu7VersionCode=$DUDU7_VERSION_CODE"); fi
           # Compile and assemble before tests; retry only transient Maven/network resolution failures.
           ./gradlew :androidApp:assembleDebug --no-daemon --no-configuration-cache --stacktrace "${args[@]}"
           for attempt in 1 2 3; do
@@ -128,6 +148,9 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$apk" > dist/signature.txt
           cat dist/signature.txt
           cp "$apk" "dist/metrolist-$VARIANT.apk"
+          if [[ "$VARIANT" == "dudu7-device-test" ]]; then
+            python3 tools/verify_dudu7_candidate.py "dist/metrolist-$VARIANT.apk" --build-tools "$tools" --minimum-version-code 1370092 --output dist
+          fi
           (cd dist && sha256sum ./*.apk | tee SHA256SUMS)
           unzip -Z1 "$apk" > dist/apk-entries.txt
           grep -q '^lib/arm64-v8a/' dist/apk-entries.txt
@@ -139,4 +162,7 @@ jobs:
             dist/
             androidApp/build/test-results/testDebugUnitTest/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
+      - name: Remove temporary legacy signing material
+        if: always() && matrix.variant == 'dudu7-device-test'
+        run: rm -f "$RUNNER_TEMP/dudu7-legacy-test.keystore"

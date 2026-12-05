@@ -21,8 +21,8 @@ def verify(apk, badging, signature, minimum):
         raise ValueError("Wrong package or non-increasing versionCode")
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-dudu7)?", version):
         raise ValueError("Unexpected release versionName")
-    certificates = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)$", signature, re.M)
-    if [v.lower() for v in certificates] != [CERT]:
+    certificates = re.findall(r"^(?:Signer #\d+|V[1-4](?:\.\d+)? Signer(?: #\d+)?):? certificate SHA-256 digest: ([0-9a-fA-F]+)\s*$", signature, re.M)
+    if {v.lower() for v in certificates} != {CERT}:
         raise ValueError("APK is not signed with the original Dudu7 certificate")
     with zipfile.ZipFile(apk) as z:
         names = z.namelist()
