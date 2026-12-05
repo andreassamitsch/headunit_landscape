@@ -1561,7 +1561,21 @@ fun MetrolistApp(
                                                         emptyList()
                                                     }
                                                 val topBarActions: @Composable RowScope.() -> Unit = {
-                                                    Dudu7RadioEntry(playerConnection)
+                                                    Dudu7RadioEntry(
+                                                        playerConnection,
+                                                        onNavigate = { tab ->
+                                                            when (tab) {
+                                                                "HOME" -> navigator.navigateToRoot(Screen.Home)
+                                                                "LIBRARY" -> navigator.navigateToRoot(Screen.Library)
+                                                                "SEARCH" -> navigator.navigateToRoot(Screen.Search)
+                                                                "HISTORY" -> navigator.navigate(Screen.History)
+                                                            }
+                                                        },
+                                                        onSearch = { query ->
+                                                            pendingSearchQuery = query
+                                                            navigator.navigateToRoot(Screen.Search)
+                                                        },
+                                                    )
                                                     Dudu7UpdateEntry()
                                                     if (navigationState.topLevelRoute in setOf(Screen.Home, Screen.Library) &&
                                                         Screen.History !in railScreens

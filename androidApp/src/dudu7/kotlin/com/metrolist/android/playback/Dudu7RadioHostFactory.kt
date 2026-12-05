@@ -34,6 +34,8 @@ internal data class Dudu7WebRadioState(
     val playing: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
+    val artwork: String? = null,
+    val track: String? = null,
 )
 
 internal object Dudu7RadioRegistry {
@@ -93,6 +95,8 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
                 stationName = station?.name,
                 playing = player.isPlaying,
                 loading = player.playbackState == Player.STATE_BUFFERING,
+                artwork = player.mediaMetadata.artworkUri?.toString() ?: station?.favicon,
+                track = player.mediaMetadata.title?.toString()?.takeIf { it != station?.name },
             )
         }
 
@@ -143,14 +147,14 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
                 player.pause()
                 player.stop()
                 player.setMediaItems(stations.map(RadioStation::toMediaItem), start, C.TIME_UNSET)
-                player.repeatMode = Player.REPEAT_MODE_OFF
+                player.repeatMode = Player.REPEAT_MODE_ALL
                 player.shuffleModeEnabled = false
                 if (!_active.value) {
                     dependencies.session.setPlayer(player)
                     _active.value = true
                     dependencies.onSourceChanged(true)
                 }
-                _state.value = Dudu7WebRadioState(station.uuid, station.name, loading = true)
+                _state.value = Dudu7WebRadioState(station.uuid, station.name, loading = true, artwork = station.favicon)
                 player.prepare()
                 player.play()
             } catch (error: CancellationException) {
@@ -194,8 +198,10 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
                 dependencies.onSourceChanged(true)
                 fmObserver?.cancel()
                 fmObserver = dependencies.scope.launch {
+                    var wasActive = false
                     fmState.collect { state ->
-                        if (fmOwned && !state.isActive && !state.isBusy && state.error != null) {
+                        if (state.isActive) wasActive = true
+                        if (fmOwned && !state.isActive && !state.isBusy && (wasActive || state.error != null)) {
                             _state.value = Dudu7WebRadioState(error = state.error)
                             stopFm()
                         }
@@ -268,8 +274,8 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
         }
         val player = radioPlayer ?: return
         if (!_active.value) return
-        val target = player.currentMediaItemIndex + if (next) 1 else -1
-        if (target !in orderedStations.indices) return
+        if (orderedStations.isEmpty()) return
+        val target = (player.currentMediaItemIndex + (if (next) 1 else -1)).mod(orderedStations.size)
         _state.value = _state.value.copy(error = null)
         player.seekToDefaultPosition(target)
         if (player.playbackState == Player.STATE_IDLE) player.prepare()
