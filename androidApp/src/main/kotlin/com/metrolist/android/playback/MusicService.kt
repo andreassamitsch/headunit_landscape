@@ -805,13 +805,19 @@ class MusicService :
                 },
                 setRadioOutputBlocked = { blocked -> (player as? ExoPlaybackPlayer)?.setDudu7OutputBlocked(blocked) },
                 onSourceChanged = { radioActive ->
-                    session.setMediaButtonPreferences(
-                        if (radioActive) emptyList() else listOf(
-                            createLikeButton(), createRepeatButton(), createShuffleButton(),
-                            createRadioButton(getString(SharedRes.string.sharedStartRadio)),
-                            createAddToPlaylistButton(),
-                        ),
-                    )
+                    if (radioActive) {
+                        session.setMediaButtonPreferences(emptyList())
+                    } else {
+                        serviceScope.launch {
+                            val label = getString(SharedRes.string.sharedStartRadio)
+                            if (!isDestroying && !dudu7RadioHost.active.value) {
+                                session.setMediaButtonPreferences(
+                                    listOf(createLikeButton(), createRepeatButton(), createShuffleButton(),
+                                        createRadioButton(label), createAddToPlaylistButton()),
+                                )
+                            }
+                        }
+                    }
                 },
             ),
         )
