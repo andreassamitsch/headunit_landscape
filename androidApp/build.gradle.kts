@@ -454,6 +454,7 @@ configurations
 
 dependencies {
     implementation(project(":shared"))
+    if (dudu7Preview) implementation("org.jsoup:jsoup:1.22.2")
 
     implementation(libs.activity)
     implementation(libs.androidx.exifinterface)
