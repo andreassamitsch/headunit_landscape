@@ -890,6 +890,7 @@ class MusicService :
         }
         isRunning = false
         running.value = false
+        dudu7RadioHost.onMusicCommand()
         pauseAllPlayersAndStopSelf()
     }
 

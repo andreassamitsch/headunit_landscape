@@ -196,8 +196,6 @@ val appVersion = providers.gradleProperty("appVersion").get()
 val dudu7Preview = providers.gradleProperty("dudu7Preview").map { it == "true" }.orElse(false).get()
 val dudu7Candidate = providers.gradleProperty("dudu7Candidate").map { it == "true" }.orElse(false).get()
 val dudu7Variant = dudu7Preview || dudu7Candidate
-val dudu7HardwareTest = providers.gradleProperty("dudu7HardwareTest").map { it == "true" }.orElse(false).get()
-require(!dudu7HardwareTest || dudu7Preview) { "Hardware test is only enabled on the isolated preview package" }
 require(!(dudu7Preview && dudu7Candidate)) { "Preview and in-place Dudu7 candidate are mutually exclusive" }
 val dudu7VersionCode = if (dudu7Candidate) {
     providers.gradleProperty("dudu7VersionCode").get().toInt().also {
@@ -289,7 +287,6 @@ android {
         buildConfigField("Boolean", "UPDATER_ENABLED", (!dudu7Variant).toString())
         buildConfigField("Boolean", "IS_DUDU7_PREVIEW", dudu7Variant.toString())
         buildConfigField("Boolean", "IS_DUDU7_CANDIDATE", dudu7Candidate.toString())
-        buildConfigField("Boolean", "DUDU7_HARDWARE_TEST", dudu7HardwareTest.toString())
         buildConfigField("String", "BUNDLED_LANGUAGE_TAGS", "\"${bundledLanguageTags.joinToString(",")}\"")
     }
 

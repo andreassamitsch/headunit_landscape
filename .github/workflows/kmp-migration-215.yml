@@ -76,10 +76,6 @@ jobs:
             repository: ${{ github.repository }}
             ref: ${{ needs.import.outputs.commit }}
             package: com.metrolist.music.dudu7.kmp.preview.debug
-          - variant: dudu7-hardware-preview
-            repository: ${{ github.repository }}
-            ref: ${{ needs.import.outputs.commit }}
-            package: com.metrolist.music.dudu7.kmp.preview.debug
     steps:
       - uses: actions/checkout@v6
         with:
@@ -105,8 +101,17 @@ jobs:
           chmod +x gradlew
           args=()
           if [[ "$VARIANT" == dudu7-* ]]; then args+=(-Pdudu7Preview=true); fi
-          if [[ "$VARIANT" == "dudu7-hardware-preview" ]]; then args+=(-Pdudu7HardwareTest=true); fi
-          ./gradlew :androidApp:testDebugUnitTest :androidApp:assembleDebug --no-daemon --no-configuration-cache --stacktrace "${args[@]}"
+          # Compile and assemble before tests; retry only transient Maven/network resolution failures.
+          ./gradlew :androidApp:assembleDebug --no-daemon --no-configuration-cache --stacktrace "${args[@]}"
+          for attempt in 1 2 3; do
+            if ./gradlew :androidApp:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace "${args[@]}" 2>&1 | tee /tmp/dudu7-tests.log; then
+              exit 0
+            fi
+            if ! grep -Eq 'status code (429|502|503|504)|Read timed out|Connection reset' /tmp/dudu7-tests.log || [[ "$attempt" == 3 ]]; then
+              exit 1
+            fi
+            sleep $((attempt * 20))
+          done
       - name: Validate APK metadata, signature and checksum (not a release)
         env:
           EXPECTED_PACKAGE: ${{ matrix.package }}

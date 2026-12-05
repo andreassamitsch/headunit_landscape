@@ -3,12 +3,9 @@
 package com.metrolist.android.playback
 
 import android.content.Intent
-import android.content.pm.PackageManager
-import com.metrolist.android.BuildConfig
-import com.metrolist.android.utils.isAndroidTv
+import com.metrolist.android.utils.isDudu7FytDevice
 import com.metrolist.music.playback.Dudu7FmSessionBoundary
 import com.metrolist.music.playback.Dudu7FmSessionPlayer
-import com.metrolist.music.playback.Dudu7FmSessionOwnership
 import com.metrolist.music.playback.Dudu7SyuRadioIpc
 import com.metrolist.music.playback.PhysicalFmMediaKeyBridge
 import com.metrolist.music.radio.fyt.FytPhysicalRadio
@@ -74,12 +71,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
     private var fmObserver: Job? = null
     val fmState = FytPhysicalRadio.state
     val fmSelected = MutableStateFlow(false)
-    val fmAvailable: Boolean = BuildConfig.DUDU7_HARDWARE_TEST && !dependencies.context.isAndroidTv() &&
-        runCatching {
-            @Suppress("DEPRECATION")
-            dependencies.context.packageManager.getPackageInfo("com.syu.ms", 0)
-            true
-        }.getOrDefault(false)
+    val fmAvailable: Boolean = dependencies.context.isDudu7FytDevice()
     private val fmBinding = Dudu7FmSessionBoundary.Binding(
         install = { context ->
             Dudu7FmMediaButtonRouting.install(context)
@@ -180,13 +172,19 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
                 fmShutdown?.join()
                 if (released || !dependencies.canUseLocalRadio()) return@launch
                 stopWeb()
+                _state.value = Dudu7WebRadioState()
                 suppressMusicCallback = true
                 try { dependencies.pauseMusic() } finally { suppressMusicCallback = false }
                 dependencies.setRadioOutputBlocked(true)
                 fmOwned = true
                 if (fmPlayer == null) {
                     Dudu7FmSessionBoundary.bind(fmBinding)
-                    fmPlayer = Dudu7FmSessionPlayer(dependencies.context)
+                    try {
+                        fmPlayer = Dudu7FmSessionPlayer(dependencies.context)
+                    } catch (error: Throwable) {
+                        Dudu7FmSessionBoundary.unbind(fmBinding)
+                        throw error
+                    }
                 }
                 Dudu7FmMediaButtonRouting.install(dependencies.context)
                 Dudu7SyuRadioIpc.install(dependencies.context)
@@ -204,11 +202,12 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
                     }
                 }
                 FytPhysicalRadio.powerOn()
+                // Restore the last selected FM favourite/frequency through the original backend.
             } catch (error: CancellationException) {
                 stopFm()
                 throw error
             } catch (error: Exception) {
-                Timber.w(error, "FYT preview activation failed")
+                Timber.w(error, "FYT activation failed")
                 stopFm()
                 _state.value = Dudu7WebRadioState(error = "FM konnte nicht aktiviert werden.")
             }

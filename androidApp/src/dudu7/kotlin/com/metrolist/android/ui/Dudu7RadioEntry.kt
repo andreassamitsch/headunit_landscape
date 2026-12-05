@@ -99,18 +99,41 @@ internal fun Dudu7RadioEntry(playerConnection: PlayerConnection) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (current == null) Text("Wiedergabedienst wird verbunden …")
                 if (current?.fmAvailable == true) {
-                    TextButton(onClick = { current.startFm() }, enabled = !fmSelected) { Text("FM – Gerätetest") }
+                    TextButton(onClick = { current.startFm() }, enabled = !fmSelected) { Text("FM") }
                 }
                 if (fmSelected && fm != null) {
                     Text(fm.displayStation + " · " + fm.frequency + " MHz")
                     Text(fm.rt)
                     fm.error?.let { Text(it) }
+                    Text("Empfang: " + fm.rssi + if (fm.stereo == true) " · Stereo" else "")
+                    Row {
+                        TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.seek(false) }, enabled = fm.isActive && !fm.isBusy) { Text("Suchlauf −") }
+                        TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.seek(true) }, enabled = fm.isActive && !fm.isBusy) { Text("Suchlauf +") }
+                    }
+                    Row {
+                        TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.setAfEnabled(!fm.afEnabled) }) { Text("AF " + if (fm.afEnabled) "an" else "aus") }
+                        TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.setTaEnabled(!fm.taEnabled) }) { Text("TA " + if (fm.taEnabled) "an" else "aus") }
+                        TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.setRegEnabled(!fm.regEnabled) }) { Text("REG " + if (fm.regEnabled) "an" else "aus") }
+                    }
+                    Row {
+                        TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.saveCurrentPreset() }, enabled = fm.isActive && !fm.isBusy) { Text("Favorit speichern") }
+                        TextButton(onClick = {
+                            if (fm.isScanning) com.metrolist.music.radio.fyt.FytPhysicalRadio.stopAutoScan()
+                            else com.metrolist.music.radio.fyt.FytPhysicalRadio.startAutoScan()
+                        }, enabled = fm.isActive && (!fm.isBusy || fm.isScanning)) { Text(if (fm.isScanning) "Scan stoppen" else "Senderscan") }
+                    }
+                    if (fm.scanResults.isNotEmpty()) {
+                        TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.saveScanResults(fm.scanResults) }) { Text("Gefundene Sender speichern (" + fm.scanResults.size + ")") }
+                    }
                     Row {
                         TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.step(false) }) { Text("− 0,1") }
                         TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.step(true) }) { Text("+ 0,1") }
                     }
-                    fm.presets.take(8).forEach { preset ->
-                        TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.tunePreset(preset) }) { Text(preset.name) }
+                    fm.presets.forEach { preset ->
+                        Row(Modifier.fillMaxWidth()) {
+                            TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.tunePreset(preset) }, modifier = Modifier.weight(1f)) { Text(preset.name + " · " + preset.frequency) }
+                            TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.removePreset(preset) }) { Text("−") }
+                        }
                     }
                 }
                 radio.stationName?.let { Text(it + if (radio.loading) " · Laden …" else if (radio.playing) " · Live" else " · Pause") }

@@ -686,6 +686,7 @@ object FytPhysicalRadio {
     }
 
     fun startAutoScan() {
+        if (!Dudu7FmSessionBoundary.canPowerOn()) return
         if (_state.value.isScanning) return
         Dudu7SyuRadioIpc.resetFrequencyAnchor("autoScanStart", null)
         scanJob?.cancel()
