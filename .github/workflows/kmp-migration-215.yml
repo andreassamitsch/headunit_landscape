@@ -2,7 +2,7 @@ name: KMP migration 215 - isolated import and preview gate
 on:
   push:
     branches: [feature/kmp-migration-215]
-    paths: ['.github/workflows/kmp-migration-215.yml', 'androidApp/**', 'shared/**']
+    paths: ['.github/workflows/kmp-migration-215.yml', 'androidApp/**', 'shared/**', 'tools/verify_dudu7_candidate.py', 'tools/test_verify_dudu7_candidate.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +22,8 @@ jobs:
         with:
           fetch-depth: 0
           submodules: false
+      - name: Test release-verification helper (no signing or publication)
+        run: python3 tools/test_verify_dudu7_candidate.py
       - name: Import pinned upstream history and port isolated FM policies
         id: import
         shell: bash
