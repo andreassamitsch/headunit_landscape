@@ -28,6 +28,13 @@ internal object Dudu7FmMediaButtonRouting {
         }
     }
 
+    fun uninstall() {
+        synchronized(this) {
+            PhysicalFmMediaKeyBridge.install(null)
+            installed = false
+        }
+    }
+
     fun directionFor(
         action: Int,
         keyCode: Int,

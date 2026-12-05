@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -201,6 +203,8 @@ object FytPhysicalRadio {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
+    private val powerLifecycle = Mutex()
+    @Volatile private var powerRequested = false
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -395,8 +399,11 @@ object FytPhysicalRadio {
     }
 
     fun powerOn(frequency: Float = _state.value.frequency) {
-        if (!Dudu7FmSessionBoundary.isReady) return
+        if (!Dudu7FmSessionBoundary.canPowerOn()) return
+        powerRequested = true
         scope.launch {
+            powerLifecycle.withLock {
+            if (!powerRequested || !Dudu7FmSessionBoundary.canPowerOn() || _state.value.isActive) return@launch
             synchronized(lock) {
                 if (_state.value.isBusy) return@launch
                 _state.update { it.copy(isBusy = true, error = null) }
@@ -426,6 +433,7 @@ object FytPhysicalRadio {
                     "source=powerOn requestQueued=true mainReady=$syuReady target=$target",
                 )
                 delay(DUDU7_SESSION_PROPAGATION_MS)
+                check(powerRequested && Dudu7FmSessionBoundary.canPowerOn()) { "FM start cancelled" }
 
                 requestAudioFocus()
                 FytAudioRouter.prepare(context)
@@ -435,6 +443,7 @@ object FytPhysicalRadio {
                 val powerOk = fm.powerUp(target)
                 runCatching { fm.setRds(false) }
                 val tuneOk = fm.tune(target)
+                check(powerRequested && Dudu7FmSessionBoundary.canPowerOn()) { "FM start cancelled" }
                 fm.setMute(false)
                 FmNative.setFirmwareFmVolumeEnabled(true)
                 runCatching { fm.setEuropeArea() }
@@ -495,14 +504,25 @@ object FytPhysicalRadio {
                 )
                 _state.update { it.copy(isActive = false, isBusy = false, error = error.message ?: "Radio konnte nicht gestartet werden") }
             }
+            }
         }
     }
 
-    fun powerOff() {
-        scope.launch {
+    fun powerOff(): Job {
+        powerRequested = false
+        return scope.launch {
+            powerLifecycle.withLock {
+            if (!_state.value.initialized || (!_state.value.isActive && !_state.value.isBusy && !Dudu7FmSessionOwnership.claimed.value)) return@launch
+            val pendingScan = scanJob
+            val pendingAf = afJob
+            val pendingPoll = pollingJob
+            pendingAf?.cancel()
+            pendingPoll?.cancel()
             stopAutoScan()
+            pendingScan?.join()
+            pendingAf?.join()
+            pendingPoll?.join()
             synchronized(lock) {
-                if (_state.value.isBusy && !_state.value.isActive) return@launch
                 _state.update { it.copy(isBusy = true) }
             }
             Dudu7SyuRadioIpc.releaseFmSource()
@@ -539,10 +559,12 @@ object FytPhysicalRadio {
                 )
             }
             Timber.tag(TAG).i("Physical FM released")
+            }
         }
     }
 
     fun tune(frequency: Float) {
+        if (!Dudu7FmSessionBoundary.canPowerOn()) return
         val target = normalizeFrequency(frequency)
         val requestedPreset = pendingPresetIdentity
         _state.update { current ->
@@ -615,6 +637,7 @@ object FytPhysicalRadio {
     }
 
     fun seek(up: Boolean) {
+        if (!Dudu7FmSessionBoundary.canPowerOn()) return
         if (!_state.value.isActive) {
             powerOn()
             return
@@ -871,7 +894,7 @@ object FytPhysicalRadio {
 
     fun setMute(mute: Boolean) {
         scope.launch {
-            if (!_state.value.isActive) return@launch
+            if (!_state.value.isActive || (!mute && !powerRequested)) return@launch
             val result = runCatching { native?.setMute(mute) }.getOrNull()
             if (result != null) _state.update { it.copy(isMuted = mute) }
         }
@@ -924,6 +947,7 @@ object FytPhysicalRadio {
     }
 
     private fun launchAlternativeFrequencyCheck(manual: Boolean) {
+        if (!powerRequested || !Dudu7FmSessionBoundary.canPowerOn()) return
         if (afJob?.isActive == true) {
             _state.update { it.copy(afLastResult = "AF-Prüfung läuft bereits") }
             return
@@ -1512,7 +1536,7 @@ object FytPhysicalRadio {
 
     private fun pollTuner() {
         val fm = native ?: return
-        if (!_state.value.isActive || _state.value.isScanning || _state.value.isBusy) return
+        if (!powerRequested || !_state.value.isActive || _state.value.isScanning || _state.value.isBusy) return
         runCatching { fm.readRds() }
         val rawPs = runCatching { fm.psString }.getOrDefault("").trim()
         if (rawPs.isNotBlank()) {
