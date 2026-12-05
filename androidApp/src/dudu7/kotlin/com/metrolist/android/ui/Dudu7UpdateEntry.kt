@@ -14,6 +14,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -26,14 +27,20 @@ import com.metrolist.music.update.Dudu7UpdatePhase
 internal fun Dudu7UpdateEntry() {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text("Updates") }
-    if (!open) return
     val manager = remember(context.applicationContext) { Dudu7UpdateManager(context) }
     DisposableEffect(manager) {
-        manager.checkForUpdates()
+        if (BuildConfig.IS_DUDU7_CANDIDATE) manager.checkForUpdates()
         onDispose { manager.close() }
     }
     val state by manager.state.collectAsState()
+    LaunchedEffect(state.phase) {
+        if (BuildConfig.IS_DUDU7_CANDIDATE && state.phase == Dudu7UpdatePhase.AVAILABLE) open = true
+    }
+    TextButton(onClick = {
+        open = true
+        if (state.phase == Dudu7UpdatePhase.IDLE) manager.checkForUpdates()
+    }) { Text("Updates") }
+    if (!open) return
     AlertDialog(
         onDismissRequest = { open = false },
         title = { Text("MetroList dudu7 – Updates") },

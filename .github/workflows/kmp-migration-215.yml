@@ -74,6 +74,10 @@ jobs:
             repository: ${{ github.repository }}
             ref: ${{ needs.import.outputs.commit }}
             package: com.metrolist.music.dudu7.kmp.preview.debug
+          - variant: dudu7-hardware-preview
+            repository: ${{ github.repository }}
+            ref: ${{ needs.import.outputs.commit }}
+            package: com.metrolist.music.dudu7.kmp.preview.debug
     steps:
       - uses: actions/checkout@v6
         with:
@@ -98,7 +102,8 @@ jobs:
           set -euo pipefail
           chmod +x gradlew
           args=()
-          if [[ "$VARIANT" == "dudu7-preview" ]]; then args+=(-Pdudu7Preview=true); fi
+          if [[ "$VARIANT" == dudu7-* ]]; then args+=(-Pdudu7Preview=true); fi
+          if [[ "$VARIANT" == "dudu7-hardware-preview" ]]; then args+=(-Pdudu7HardwareTest=true); fi
           ./gradlew :androidApp:testDebugUnitTest :androidApp:assembleDebug --no-daemon --no-configuration-cache --stacktrace "${args[@]}"
       - name: Validate APK metadata, signature and checksum (not a release)
         env:
@@ -114,6 +119,7 @@ jobs:
           "$tools/aapt" dump badging "$apk" > dist/badging.txt
           grep -F "package: name='$EXPECTED_PACKAGE'" dist/badging.txt
           "$tools/apksigner" verify --verbose --print-certs "$apk" > dist/signature.txt
+          cat dist/signature.txt
           cp "$apk" "dist/metrolist-$VARIANT.apk"
           (cd dist && sha256sum ./*.apk | tee SHA256SUMS)
           unzip -Z1 "$apk" > dist/apk-entries.txt

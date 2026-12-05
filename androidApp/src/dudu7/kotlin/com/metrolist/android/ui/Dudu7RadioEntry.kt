@@ -1,6 +1,21 @@
 package com.metrolist.android.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.saveable.rememberSaveable
+import coil3.compose.AsyncImage
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,7 +56,7 @@ internal fun Dudu7RadioEntry(playerConnection: PlayerConnection) {
     TextButton(onClick = {
         playerConnection.ensureConnected()
         open = true
-    }) { Text("Radio") }
+    }) { Text("Player") }
     if (!open) return
 
     val scope = rememberCoroutineScope()
@@ -55,13 +70,31 @@ internal fun Dudu7RadioEntry(playerConnection: PlayerConnection) {
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<RadioStation>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
+    var showRadio by rememberSaveable { mutableStateOf(true) }
     var searchError by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = { open = false },
-        title = { Text("WebRadio – KMP Preview") },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(modifier = Modifier.fillMaxSize().padding(12.dp), shape = MaterialTheme.shapes.large) {
+            Column(Modifier.fillMaxSize().padding(12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("MetroList dudu7", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = { current?.stop(); showRadio = false }) { Text("Musik") }
+                    TextButton(onClick = { showRadio = true }) { Text("Radio") }
+                    TextButton(onClick = { open = false }) { Text("Schließen") }
+                }
+                HorizontalDivider()
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val landscape = maxWidth > maxHeight
+                    val musicPane: @Composable (Modifier) -> Unit = { modifier ->
+                        Dudu7MusicPane(playerConnection, radio, fmSelected, fm, current, modifier)
+                    }
+                    val rightPane: @Composable (Modifier) -> Unit = { modifier ->
+                        if (!showRadio) {
+                            Dudu7MusicQueue(playerConnection, modifier)
+                        } else LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (current == null) Text("Wiedergabedienst wird verbunden …")
@@ -131,10 +164,23 @@ internal fun Dudu7RadioEntry(playerConnection: PlayerConnection) {
                             onSave = { if (saved) store.remove(station.uuid) else store.addOrUpdate(station) })
                     }
                 }
+                        }
+                    }
+                    if (landscape) {
+                        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            musicPane(Modifier.weight(1f).fillMaxHeight())
+                            rightPane(Modifier.weight(1f).fillMaxHeight())
+                        }
+                    } else {
+                        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            musicPane(Modifier.weight(0.45f).fillMaxWidth())
+                            rightPane(Modifier.weight(0.55f).fillMaxWidth())
+                        }
+                    }
+                }
             }
-        },
-        confirmButton = { TextButton(onClick = { open = false }) { Text("Schließen") } },
-    )
+        }
+    }
 }
 
 @Composable
@@ -146,5 +192,66 @@ private fun RadioPreviewStationRow(station: RadioStation, connected: Boolean, sa
             modifier = Modifier.weight(1f),
         ) { Text(station.name, maxLines = 2) }
         TextButton(onClick = onSave) { Text(if (saved) "−" else "+") }
+    }
+}
+
+@Composable
+private fun Dudu7MusicPane(
+    connection: PlayerConnection,
+    radio: Dudu7WebRadioState,
+    fmSelected: Boolean,
+    fm: com.metrolist.music.radio.fyt.FytPhysicalRadio.State?,
+    host: com.metrolist.android.playback.Dudu7WebRadioHost?,
+    modifier: Modifier,
+) {
+    val song by connection.currentSong.collectAsState()
+    val musicPlaying by connection.isPlaying.collectAsState()
+    val position by connection.currentPosition.collectAsState()
+    val duration by connection.duration.collectAsState()
+    val radioActive = fmSelected || radio.stationId != null
+    val playing = if (fmSelected) fm?.isActive == true && !fm.isMuted else if (radioActive) radio.playing else musicPlaying
+    val title = if (fmSelected) fm?.displayStation ?: "FM" else if (radioActive) radio.stationName ?: "WebRadio" else song?.title ?: "Keine Wiedergabe"
+    val subtitle = if (fmSelected) fm?.rt.orEmpty() else if (radioActive) "WebRadio · Live" else song?.artists?.joinToString(", ") { it.name }.orEmpty()
+    val artwork = if (radioActive) null else song?.thumbnail
+    Column(modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        if (artwork != null) {
+            AsyncImage(model = artwork, contentDescription = null, modifier = Modifier.weight(1f).fillMaxWidth(), contentScale = ContentScale.Fit)
+        }
+        Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 2)
+        Text(subtitle, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
+        if (!radioActive && duration > 0) {
+            var drag by remember { mutableStateOf<Float?>(null) }
+            Slider(
+                value = drag ?: (position.toFloat() / duration).coerceIn(0f, 1f),
+                onValueChange = { drag = it },
+                onValueChangeFinished = {
+                    drag?.let { connection.seekTo((duration * it).toLong()) }
+                    drag = null
+                },
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton(onClick = { if (radioActive) host?.adjacent(false) else connection.skipToPrevious() }) { Text("Zurück") }
+            Button(onClick = { if (radioActive) host?.toggle() else connection.togglePlayPause() }) { Text(if (playing) "Pause" else "Play") }
+            TextButton(onClick = { if (radioActive) host?.adjacent(true) else connection.skipToNext() }) { Text("Weiter") }
+        }
+    }
+}
+
+@Composable
+private fun Dudu7MusicQueue(connection: PlayerConnection, modifier: Modifier) {
+    val queue by connection.queueSongs.collectAsState()
+    val index by connection.currentMediaItemIndex.collectAsState()
+    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        item { Text("Warteschlange", style = MaterialTheme.typography.titleMedium) }
+        items(queue.size) { i ->
+            val song = queue[i]
+            TextButton(onClick = { connection.skipToQueueItem(i) }, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text((if (i == index) "▶ " else "") + song.title, maxLines = 2)
+                    Text(song.artists.joinToString(", ") { it.name }, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                }
+            }
+        }
     }
 }
