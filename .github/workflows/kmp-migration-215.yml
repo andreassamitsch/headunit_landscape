@@ -2,7 +2,7 @@ name: KMP migration 215 - isolated import and preview gate
 on:
   push:
     branches: [feature/kmp-migration-215]
-    paths: ['.github/workflows/kmp-migration-215.yml']
+    paths: ['.github/workflows/kmp-migration-215.yml', 'androidApp/**', 'shared/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -65,6 +65,10 @@ jobs:
           - variant: original
             repository: MetrolistGroup/Metrolist
             ref: 411fe605776ef01889297f6ee71e9d78ec2620c0
+            package: com.metrolist.music.debug
+          - variant: standard-fork
+            repository: ${{ github.repository }}
+            ref: ${{ needs.import.outputs.commit }}
             package: com.metrolist.music.debug
           - variant: dudu7-preview
             repository: ${{ github.repository }}

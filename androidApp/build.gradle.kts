@@ -349,6 +349,7 @@ android {
                 kotlin.directories += "src/dudu7/kotlin"
             }
             getByName("test").kotlin.directories += "src/dudu7Test/kotlin"
+            getByName("debug").manifest.srcFile("src/dudu7/AndroidManifest.xml")
         }
         getByName("test").resources.directories +=
             rootProject
