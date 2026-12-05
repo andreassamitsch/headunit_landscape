@@ -1,6 +1,8 @@
 package com.metrolist.android.onboarding
 
 import android.database.sqlite.SQLiteDatabase
+import com.metrolist.android.BuildConfig
+import java.io.File
 import com.metrolist.shared.db.DATABASE_VERSION
 import com.metrolist.shared.settings.Settings
 import com.russhwolf.settings.MapSettings
@@ -37,6 +39,12 @@ class Dudu7V38MigrationTest {
             assertTrue(migration.hasLegacyInstallation())
             migration.migrate().getOrThrow()
             assertFalse(migration.hasLegacyInstallation())
+            if (BuildConfig.IS_DUDU7_CANDIDATE) {
+                val recovery = requireNotNull(LegacyInstallMigration.latestRecoveryCopy(context))
+                SQLiteDatabase.openDatabase(recovery.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                    assertEquals(38, db.version)
+                }
+            }
             SQLiteDatabase.openDatabase(original.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
                 assertEquals(DATABASE_VERSION, db.version)
                 db.rawQuery("SELECT title,liked FROM song WHERE id='song1'", null).use { c ->
@@ -51,6 +59,7 @@ class Dudu7V38MigrationTest {
             }
         } finally {
             context.deleteDatabase("song.db")
+            File(context.filesDir, "legacy-library-recovery").deleteRecursively()
             Settings.replaceSharedForTest(null)
         }
     }

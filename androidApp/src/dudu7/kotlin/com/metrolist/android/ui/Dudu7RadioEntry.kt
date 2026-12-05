@@ -16,6 +16,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import com.metrolist.android.utils.isDudu7FytDevice
@@ -104,6 +107,9 @@ internal fun Dudu7RadioEntry(playerConnection: PlayerConnection, onNavigate: (St
         panePrefs.edit().putString("last_main_tab_route", route).apply()
     }
     var searchError by remember { mutableStateOf<String?>(null) }
+    val requestLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        com.metrolist.music.radio.fyt.FytPhysicalRadio.onLocationPermissionChanged()
+    }
 
     Dialog(
         onDismissRequest = { open = false },
@@ -156,6 +162,13 @@ internal fun Dudu7RadioEntry(playerConnection: PlayerConnection, onNavigate: (St
                     Text(fm.rt)
                     fm.error?.let { Text(it) }
                     Text("Empfang: " + fm.rssi + if (fm.stereo == true) " · Stereo" else "")
+                    Row {
+                        TextButton(onClick = {
+                            com.metrolist.music.radio.fyt.FytPhysicalRadio.setGeoEnabled(!fm.geoEnabled)
+                            if (!fm.geoEnabled && !fm.geoPermissionGranted) requestLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                        }) { Text("RTR-Standort " + if (fm.geoEnabled) "an" else "aus") }
+                        TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.refreshRtrData() }) { Text("RTR aktualisieren") }
+                    }
                     Row {
                         TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.seek(false) }, enabled = fm.isActive && !fm.isBusy) { Text("Suchlauf −") }
                         TextButton(onClick = { com.metrolist.music.radio.fyt.FytPhysicalRadio.seek(true) }, enabled = fm.isActive && !fm.isBusy) { Text("Suchlauf +") }

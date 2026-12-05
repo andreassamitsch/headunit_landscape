@@ -82,7 +82,7 @@ jobs:
           repository: ${{ matrix.repository }}
           ref: ${{ matrix.ref }}
           persist-credentials: false
-          fetch-depth: ${{ matrix.variant == 'dudu7-device-test' && 0 || 1 }}
+          fetch-depth: ${{ matrix.variant == 'dudu7-device-test' && '0' || '1' }}
           submodules: recursive
       - uses: actions/setup-java@v5
         with:
