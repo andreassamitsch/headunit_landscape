@@ -318,6 +318,7 @@ class MusicService :
     var media3Player: Player? = null
         private set
     private var mediaSession: MediaLibrarySession? = null
+    private var dudu7RadioHost: Dudu7RadioHost = NoDudu7RadioHost
     private val playbackCommandEvents = MutableStateFlow(0L)
     internal val playbackCommands = playbackCommandEvents.asStateFlow()
     internal val playbackCommandGeneration: Long get() = playbackCommandEvents.value
@@ -763,6 +764,7 @@ class MusicService :
                 savePlaybackState()
                 AndroidDeviceConnect.manager.remote.attach(syncPlayback.port)
             }
+        setupDudu7RadioHost()
         startPlaybackPersistence()
         startWidgetUpdates()
         startWidgetProgressUpdates()
@@ -775,6 +777,51 @@ class MusicService :
         audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).mapTo(connectedAudioOutputs) { it.id }
         audioManager.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
         Timber.tag(TAG).d("MusicService created backend=Media3")
+    }
+
+    @UnstableApi
+    private fun setupDudu7RadioHost() {
+        val session = mediaSession ?: return
+        val music = media3Player ?: return
+        dudu7RadioHost = createDudu7RadioHost(
+            Dudu7RadioHostDependencies(
+                context = this,
+                scope = serviceScope,
+                session = session,
+                musicPlayer = music,
+                awaitMusicRestore = ::awaitPlaybackRestore,
+                canUseLocalRadio = {
+                    !isDestroying && isRunning &&
+                        !castManager.state.value.isConnected &&
+                        !AndroidDeviceConnect.manager.remote.isActive &&
+                        !AndroidListenTogetherManager.playbackRequired.value
+                },
+                pauseMusic = {
+                    transitions.cancelAndroidCrossfade()
+                    transitions.cancelNextTrackPreload()
+                    player.cancelPendingQueuePlayback()
+                    player.pause()
+                    savePlaybackState()
+                },
+                onSourceChanged = { radioActive ->
+                    session.setMediaButtonPreferences(
+                        if (radioActive) emptyList() else listOf(
+                            createLikeButton(), createRepeatButton(), createShuffleButton(),
+                            createRadioButton(getString(SharedRes.string.sharedStartRadio)),
+                            createAddToPlaylistButton(),
+                        ),
+                    )
+                },
+            ),
+        )
+        if (dudu7RadioHost === NoDudu7RadioHost) return
+        serviceScope.launch {
+            combine(player.wantsPlaybackState, castManager.state, AndroidListenTogetherManager.playbackRequired) { musicWanted, cast, room ->
+                musicWanted || cast.isConnected || room
+            }.collect { musicOrRemoteActive ->
+                if (musicOrRemoteActive && dudu7RadioHost.active.value) dudu7RadioHost.onMusicCommand()
+            }
+        }
     }
 
     private fun observeServiceLifetime() {
@@ -794,7 +841,7 @@ class MusicService :
                 }
             val playbackRequired =
                 combine(
-                    localPlaybackRequired,
+                    combine(localPlaybackRequired, dudu7RadioHost.active) { music, radio -> music || radio },
                     isPlaybackLoading,
                     castManager.state,
                     AndroidDeviceConnect.manager.state,
@@ -936,6 +983,7 @@ class MusicService :
     }
 
     internal fun onPlaybackCommand() {
+        dudu7RadioHost.onMusicCommand()
         playbackCommandEvents.update { it + 1 }
         playbackBenchmark.cancel()
         pauseOnMute.cancelResume()
@@ -1299,6 +1347,7 @@ class MusicService :
             combine(player.currentSong, SongLikeState.likedSongsFlow, _repeatMode, _shuffleModeEnabled) { song, _, repeatMode, shuffle ->
                 listOf(song?.id, song?.id?.let(SongLikeState::isLiked), repeatMode, shuffle)
             }.distinctUntilChanged().collect {
+                if (dudu7RadioHost.active.value) return@collect
                 mediaSession?.setMediaButtonPreferences(
                     ImmutableList.copyOf(
                         listOf(
@@ -3102,6 +3151,7 @@ class MusicService :
         startPlaying: Boolean = true,
         startVideo: Boolean = false,
     ) {
+        dudu7RadioHost.onMusicCommand()
         playbackBenchmark.cancel()
         queueCoordinator.playQueue(
             songs,
@@ -3124,6 +3174,7 @@ class MusicService :
         startPlaying: Boolean,
         startVideo: Boolean,
     ) {
+        dudu7RadioHost.onMusicCommand()
         playbackBenchmark.cancel()
         queueCoordinator.playSongRadio(song, startPositionMs, startPlaying, startVideo)
     }
@@ -3162,6 +3213,7 @@ class MusicService :
         startPlaying: Boolean,
         remoteRepeatMode: DcRepeatMode? = null,
     ) {
+        dudu7RadioHost.onMusicCommand()
         playbackBenchmark.cancel()
         queueCoordinator.playMix(seed, startPlaying, remoteRepeatMode)
     }
@@ -3393,6 +3445,7 @@ class MusicService :
 
     override fun onDestroy() {
         isDestroying = true
+        dudu7RadioHost.release()
         isRunning = false
         if (::audioManager.isInitialized) audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         if (!::player.isInitialized) {
@@ -3463,6 +3516,7 @@ class MusicService :
             controllerInfo: MediaSession.ControllerInfo,
             intent: Intent,
         ): Boolean {
+            if (dudu7RadioHost.handleMediaButton(intent)) return true
             // Media3 stops the player on dismissal, which closes it and resets the position; ending the service keeps both for restore.
             if (intent.getBooleanExtra(MediaNotification.NOTIFICATION_DISMISSED_EVENT_KEY, false) && dismissalMayEndService()) {
                 // The save is async; reopening the app or pressing play meanwhile must keep the service.
@@ -3565,6 +3619,9 @@ class MusicService :
             if (AndroidListenTogetherManager.isGuestPlaybackLocked && isGuestRestrictedPlayerCommand(playerCommand)) {
                 return SessionError.ERROR_PERMISSION_DENIED
             }
+            if (dudu7RadioHost.active.value && playerCommand in setOf(Player.COMMAND_SET_MEDIA_ITEM, Player.COMMAND_CHANGE_MEDIA_ITEMS, Player.COMMAND_SET_REPEAT_MODE, Player.COMMAND_SET_SHUFFLE_MODE)) {
+                return SessionError.ERROR_PERMISSION_DENIED
+            }
             if (playerCommand in
                 setOf(Player.COMMAND_PLAY_PAUSE, Player.COMMAND_STOP, Player.COMMAND_SET_MEDIA_ITEM, Player.COMMAND_CHANGE_MEDIA_ITEMS)
             ) {
@@ -3594,6 +3651,7 @@ class MusicService :
             song: SongItem?,
             rating: Rating,
         ): ListenableFuture<SessionResult> {
+            if (dudu7RadioHost.active.value) return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
             val result = setMediaSessionRating(song, rating)
             if (result == SessionResult.RESULT_SUCCESS) updateWidgetsNow()
             return Futures.immediateFuture(SessionResult(result))
@@ -3605,6 +3663,7 @@ class MusicService :
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            if (dudu7RadioHost.active.value) return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
             when (customCommand.customAction) {
                 MediaSessionConstants.ACTION_ADD_TO_TARGET_PLAYLIST -> {
                     val song = player.currentSong.value

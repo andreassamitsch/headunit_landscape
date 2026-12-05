@@ -1561,6 +1561,7 @@ fun MetrolistApp(
                                                         emptyList()
                                                     }
                                                 val topBarActions: @Composable RowScope.() -> Unit = {
+                                                    Dudu7RadioEntry(playerConnection)
                                                     if (navigationState.topLevelRoute in setOf(Screen.Home, Screen.Library) &&
                                                         Screen.History !in railScreens
                                                     ) {

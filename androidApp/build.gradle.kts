@@ -350,6 +350,8 @@ android {
             }
             getByName("test").kotlin.directories += "src/dudu7Test/kotlin"
             getByName("debug").manifest.srcFile("src/dudu7/AndroidManifest.xml")
+        } else {
+            getByName("main").kotlin.directories += "src/standard/kotlin"
         }
         getByName("test").resources.directories +=
             rootProject

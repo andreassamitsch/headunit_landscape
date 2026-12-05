@@ -1,0 +1,209 @@
+@file:OptIn(androidx.media3.common.util.UnstableApi::class)
+
+package com.metrolist.android.playback
+
+import android.content.Intent
+import android.os.Build
+import android.view.KeyEvent
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import com.metrolist.music.playback.Dudu7FmMediaButtonRouting
+import com.metrolist.music.radio.RadioStation
+import com.metrolist.music.radio.orderWebRadioFavourites
+import com.metrolist.music.radio.webRadioFavouriteStartIndex
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import timber.log.Timber
+import java.net.URI
+
+internal data class Dudu7WebRadioState(
+    val stationId: String? = null,
+    val stationName: String? = null,
+    val playing: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+internal object Dudu7RadioRegistry {
+    private val _host = MutableStateFlow<Dudu7WebRadioHost?>(null)
+    val host = _host.asStateFlow()
+
+    fun install(value: Dudu7WebRadioHost) {
+        _host.value = value
+    }
+
+    fun remove(value: Dudu7WebRadioHost) {
+        if (_host.value === value) _host.value = null
+    }
+}
+
+internal fun isPreviewWebRadioUrl(value: String): Boolean =
+    runCatching {
+        val uri = URI(value.trim())
+        uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank() && uri.userInfo == null
+    }.getOrDefault(false)
+
+internal fun createDudu7RadioHost(dependencies: Dudu7RadioHostDependencies): Dudu7RadioHost =
+    Dudu7WebRadioHost(dependencies).also(Dudu7RadioRegistry::install)
+
+/** Radio uses a separate Media3 timeline. The original KMP music queue is never replaced with radio IDs. */
+internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDependencies) : Dudu7RadioHost {
+    private val _active = MutableStateFlow(false)
+    override val active = _active.asStateFlow()
+    private val _state = MutableStateFlow(Dudu7WebRadioState())
+    val state = _state.asStateFlow()
+    private var radioPlayer: ExoPlayer? = null
+    private var pending: Job? = null
+    private var suppressMusicCallback = false
+    private var released = false
+    private var orderedStations: List<RadioStation> = emptyList()
+
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (!_active.value || player !== radioPlayer) return
+            val station = orderedStations.getOrNull(player.currentMediaItemIndex)
+            _state.value = _state.value.copy(
+                stationId = station?.uuid,
+                stationName = station?.name,
+                playing = player.isPlaying,
+                loading = player.playbackState == Player.STATE_BUFFERING,
+            )
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            if (!_active.value) return
+            _state.value = _state.value.copy(playing = false, loading = false, error = error.errorCodeName)
+        }
+    }
+
+    fun play(station: RadioStation, favourites: List<RadioStation>) {
+        if (released) return
+        if (!isPreviewWebRadioUrl(station.streamUrl)) {
+            _state.value = _state.value.copy(error = "Nur HTTPS-Radiostreams sind in dieser Vorschau freigegeben.")
+            return
+        }
+        pending?.cancel()
+        _state.value = _state.value.copy(loading = true, error = null)
+        pending = dependencies.scope.launch {
+            try {
+                dependencies.awaitMusicRestore()
+                if (released || !dependencies.canUseLocalRadio()) {
+                    _state.value = _state.value.copy(loading = false, error = "Lokale Wiedergabe ist gerade nicht verfügbar.")
+                    return@launch
+                }
+                val stations = orderWebRadioFavourites(station, favourites).filter { isPreviewWebRadioUrl(it.streamUrl) }
+                val start = webRadioFavouriteStartIndex(station, stations)
+                suppressMusicCallback = true
+                try {
+                    dependencies.pauseMusic()
+                } finally {
+                    suppressMusicCallback = false
+                }
+                val player = radioPlayer ?: ExoPlayer.Builder(dependencies.context)
+                    .build()
+                    .also {
+                        it.setAudioAttributes(
+                            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                            true,
+                        )
+                        it.setHandleAudioBecomingNoisy(true)
+                        it.addListener(listener)
+                        radioPlayer = it
+                    }
+                orderedStations = stations
+                player.stop()
+                player.setMediaItems(stations.map(RadioStation::toMediaItem), start, C.TIME_UNSET)
+                player.repeatMode = Player.REPEAT_MODE_OFF
+                player.shuffleModeEnabled = false
+                if (!_active.value) {
+                    dependencies.session.setPlayer(player)
+                    _active.value = true
+                    dependencies.onSourceChanged(true)
+                }
+                _state.value = Dudu7WebRadioState(station.uuid, station.name, loading = true)
+                player.prepare()
+                player.play()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Timber.w(error, "Dudu7 preview WebRadio could not start")
+                stopRadio(cancelPending = false)
+                _state.value = Dudu7WebRadioState(error = "Radiowiedergabe konnte nicht gestartet werden.")
+            }
+        }
+    }
+
+    fun toggle() {
+        val player = radioPlayer ?: return
+        if (!_active.value) return
+        if (player.playWhenReady) {
+            player.pause()
+        } else {
+            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            player.play()
+        }
+    }
+
+    fun adjacent(next: Boolean) {
+        val player = radioPlayer ?: return
+        if (!_active.value) return
+        val target = player.currentMediaItemIndex + if (next) 1 else -1
+        if (target !in orderedStations.indices) return
+        _state.value = _state.value.copy(error = null)
+        player.seekToDefaultPosition(target)
+        player.prepare()
+        player.play()
+    }
+
+    fun stop() = stopRadio(cancelPending = true)
+
+    private fun stopRadio(cancelPending: Boolean) {
+        if (cancelPending) {
+            pending?.cancel()
+            pending = null
+        }
+        radioPlayer?.stop()
+        if (_active.value) {
+            dependencies.session.setPlayer(dependencies.musicPlayer)
+            _active.value = false
+            dependencies.onSourceChanged(false)
+        }
+        radioPlayer?.clearMediaItems()
+        orderedStations = emptyList()
+        _state.value = Dudu7WebRadioState()
+    }
+
+    override fun onMusicCommand() {
+        if (!released && !suppressMusicCallback && (_active.value || pending?.isActive == true)) stop()
+    }
+
+    override fun handleMediaButton(intent: Intent): Boolean {
+        if (!_active.value) return false
+        val event = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+        } ?: return false
+        val direction = Dudu7FmMediaButtonRouting.directionFor(event.action, event.keyCode, event.repeatCount)
+            ?: return false
+        adjacent(direction)
+        return true
+    }
+
+    override fun release() {
+        if (released) return
+        released = true
+        stop()
+        radioPlayer?.removeListener(listener)
+        radioPlayer?.release()
+        radioPlayer = null
+        Dudu7RadioRegistry.remove(this)
+    }
+}
