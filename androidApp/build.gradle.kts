@@ -194,6 +194,14 @@ java {
 val sentryAuthToken = providers.environmentVariable("SENTRY_AUTH_TOKEN").filter(String::isNotBlank)
 val appVersion = providers.gradleProperty("appVersion").get()
 val dudu7Preview = providers.gradleProperty("dudu7Preview").map { it == "true" }.orElse(false).get()
+val dudu7Candidate = providers.gradleProperty("dudu7Candidate").map { it == "true" }.orElse(false).get()
+val dudu7Variant = dudu7Preview || dudu7Candidate
+require(!(dudu7Preview && dudu7Candidate)) { "Preview and in-place Dudu7 candidate are mutually exclusive" }
+val dudu7VersionCode = if (dudu7Candidate) {
+    providers.gradleProperty("dudu7VersionCode").get().toInt().also {
+        require(it > 1370092) { "Dudu7 upgrade must exceed released 13.7.83 versionCode" }
+    }
+} else 156
 val bundledLanguageParser =
     DocumentBuilderFactory
         .newInstance()
@@ -262,18 +270,23 @@ android {
     }
 
     defaultConfig {
-        applicationId = if (dudu7Preview) "com.metrolist.music.dudu7.kmp.preview" else "com.metrolist.music"
-        minSdk = 24
+        applicationId = when {
+            dudu7Candidate -> "com.metrolist.music.dudu7.debug"
+            dudu7Preview -> "com.metrolist.music.dudu7.kmp.preview"
+            else -> "com.metrolist.music"
+        }
+        minSdk = if (dudu7Variant) 26 else 24
         targetSdk = 37
-        versionCode = 156
+        versionCode = dudu7VersionCode
         versionName = appVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
 
         buildConfigField("Long", "DISCORD_APP_ID", "1447278780795064401L")
-        buildConfigField("Boolean", "UPDATER_ENABLED", (!dudu7Preview).toString())
-        buildConfigField("Boolean", "IS_DUDU7_PREVIEW", dudu7Preview.toString())
+        buildConfigField("Boolean", "UPDATER_ENABLED", (!dudu7Variant).toString())
+        buildConfigField("Boolean", "IS_DUDU7_PREVIEW", dudu7Variant.toString())
+        buildConfigField("Boolean", "IS_DUDU7_CANDIDATE", dudu7Candidate.toString())
         buildConfigField("String", "BUNDLED_LANGUAGE_TAGS", "\"${bundledLanguageTags.joinToString(",")}\"")
     }
 
@@ -288,6 +301,7 @@ android {
             keyAliasName.isNotBlank() &&
             keyPasswordVal.isNotBlank()
 
+    require(!dudu7Candidate || hasReleaseSigning) { "In-place candidate requires explicitly supplied signing credentials" }
     if (hasReleaseSigning) {
         signingConfigs {
             create("release")
@@ -304,7 +318,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             ndk.debugSymbolLevel = "FULL"
-            manifestPlaceholders["appLabel"] = "Metrolist"
+            manifestPlaceholders["appLabel"] = if (dudu7Variant) "Metrolist dudu7" else "Metrolist"
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -326,8 +340,13 @@ android {
             matchingFallbacks += "release"
         }
         debug {
-            applicationIdSuffix = ".debug"
-            manifestPlaceholders["appLabel"] = if (dudu7Preview) "Metrolist dudu7 KMP Preview" else "Metrolist KMP Debug"
+            if (!dudu7Candidate) applicationIdSuffix = ".debug"
+            if (dudu7Candidate) signingConfig = signingConfigs.getByName("release")
+            manifestPlaceholders["appLabel"] = when {
+                dudu7Candidate -> "Metrolist dudu7"
+                dudu7Preview -> "Metrolist dudu7 KMP Preview"
+                else -> "Metrolist KMP Debug"
+            }
         }
     }
 
@@ -343,7 +362,7 @@ android {
     }
 
     sourceSets {
-        if (dudu7Preview) {
+        if (dudu7Variant) {
             getByName("main") {
                 java.directories += "src/dudu7/java"
                 kotlin.directories += "src/dudu7/kotlin"
@@ -456,7 +475,7 @@ configurations
 
 dependencies {
     implementation(project(":shared"))
-    if (dudu7Preview) implementation("org.jsoup:jsoup:1.22.2")
+    if (dudu7Variant) implementation("org.jsoup:jsoup:1.22.2")
 
     implementation(libs.activity)
     implementation(libs.androidx.exifinterface)

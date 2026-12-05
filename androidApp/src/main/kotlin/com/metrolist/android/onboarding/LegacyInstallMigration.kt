@@ -3,6 +3,7 @@ package com.metrolist.android.onboarding
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.room3.useReaderConnection
+import com.metrolist.android.BuildConfig
 import com.metrolist.android.backup.BackupRestoreManager
 import com.metrolist.android.backup.createFrameworkDatabaseSnapshot
 import com.metrolist.shared.backup.BACKUP_DATABASE_ENTRY
@@ -113,6 +114,16 @@ class LegacyInstallMigration(
         val snapshot = File(context.cacheDir, "onboarding-legacy-$BACKUP_DATABASE_ENTRY")
         snapshot.delete()
         createSnapshot(current, snapshot)
+        if (BuildConfig.IS_DUDU7_CANDIDATE) {
+            val recovery = File(context.filesDir, "$RECOVERY_DIRECTORY/${UUID.randomUUID()}")
+            check(recovery.mkdirs()) { "Could not create Dudu7 recovery directory" }
+            val backup = File(recovery, DATABASE_NAME)
+            backup.outputStream().use { output ->
+                snapshot.inputStream().use { it.copyTo(output) }
+                output.fd.sync()
+            }
+            check(backup.length() == snapshot.length()) { "Incomplete Dudu7 recovery copy" }
+        }
 
         migrationMarker.writeText(MARKER_STAGING)
         val backups = mutableListOf<Pair<File, File>>()
