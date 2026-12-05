@@ -20,6 +20,7 @@ concurrency:
 jobs:
   build-apk:
     name: Build Metrolist dudu7 APK
+    if: github.head_ref != 'feature/kmp-migration-215' && github.ref != 'refs/heads/feature/kmp-migration-215'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
