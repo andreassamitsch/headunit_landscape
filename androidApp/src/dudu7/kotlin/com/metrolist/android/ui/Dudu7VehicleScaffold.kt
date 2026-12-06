@@ -1,5 +1,7 @@
 package com.metrolist.android.ui
 
+import android.content.Context
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -289,7 +291,6 @@ internal fun Dudu7VehicleScaffold(
                     }
                     IconButton(onClick = voice) { Icon(painterResource(R.drawable.dudu7_mic), "Sprachsuche", tint = textColor) }
                     IconButton(onClick = { choose("VEHICLE_SETTINGS") }) { Icon(painterResource(R.drawable.dudu7_settings), "Dudu7-Einstellungen", tint = textColor) }
-                    Dudu7UpdateEntry()
                 }
                 var seek by remember(song?.id) { mutableStateOf<Long?>(null) }
                 VehiclePlayerControls(
@@ -314,6 +315,13 @@ internal fun Dudu7VehicleScaffold(
                     onArtistClick = { if (!isRadio) song?.artists?.firstOrNull()?.id?.let { selected = "LIBRARY"; onArtist(it) } },
                     fallbackContent = {},
                 )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    if (fmSelected) {
+                        IconButton(onClick = voice) { Icon(painterResource(R.drawable.dudu7_mic), "Sprachsuche", tint = textColor) }
+                        IconButton(onClick = { choose("VEHICLE_SETTINGS") }) { Icon(painterResource(R.drawable.dudu7_settings), "Dudu7-Einstellungen", tint = textColor) }
+                    }
+                    Dudu7UpdateEntry()
                 }
             }
             val shape = RoundedCornerShape(if (prefs.frosted) 24.dp else 12.dp)
@@ -350,9 +358,17 @@ internal fun Dudu7VehicleScaffold(
                                         LaunchedEffect(prefs.swipeRemove) { Settings.shared.swipeToRemoveFromQueue = prefs.swipeRemove }
                                         LaunchedEffect(ui.currentQueueIndex, prefs.autoCenter) {
                                             if (prefs.autoCenter && ui.currentQueueIndex >= 0) {
-                                                val target = ui.currentQueueIndex
-                                                // QueueScreen also tracks the current entry and its header offset.
-                                                runCatching { queueSession.listState.animateScrollToItem(target) }
+                                                val list = queueSession.listState
+                                                val key = ui.queueEntryKeys.getOrNull(ui.currentQueueIndex)?.toString()
+                                                val current = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+                                                if (current == null && list.layoutInfo.totalItemsCount > 0) {
+                                                    list.scrollToItem((ui.currentQueueIndex + 1).coerceIn(0, list.layoutInfo.totalItemsCount - 1))
+                                                }
+                                                val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+                                                if (item != null) {
+                                                    val height = list.layoutInfo.viewportEndOffset - list.layoutInfo.viewportStartOffset
+                                                    list.animateScrollToItem(item.index, -(height - item.size).coerceAtLeast(0) / 2)
+                                                }
                                             }
                                         }
                                         QueueScreen(onClose = { choose("HOME") }, viewModel = viewModel, session = queueSession,
@@ -398,6 +414,8 @@ private fun Dudu7VehicleSettingsPane(p: Dudu7VehiclePreferences, change: (Dudu7V
         Scale("Hintergrundunschärfe", p.backgroundBlur, 160) { change(p.copy(backgroundBlur = it)) }
         Scale("Hintergrundabdunklung", p.backgroundScrim, 100) { change(p.copy(backgroundScrim = it)) }
         Toggle("Bildschirm eingeschaltet lassen", p.keepScreenOn) { change(p.copy(keepScreenOn = it)) }
+        var resumeBluetooth by remember { mutableStateOf(Settings.shared.resumeOnBluetoothConnect) }
+        Toggle("Nach Bluetooth-Verbindung fortsetzen", resumeBluetooth) { resumeBluetooth = it; Settings.shared.resumeOnBluetoothConnect = it }
         Toggle("Titel per Wischgeste entfernen", p.swipeRemove) { change(p.copy(swipeRemove = it)) }
         Toggle("Aktuellen Titel automatisch zentrieren", p.autoCenter) { change(p.copy(autoCenter = it)) }
         var locked by remember { mutableStateOf(Settings.shared.isQueueLocked) }

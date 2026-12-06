@@ -4,6 +4,8 @@
  */
 package com.metrolist.music.ui.screens.radio
 
+import android.widget.Toast
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -142,7 +144,9 @@ fun WebRadioScreen() {
     var results by remember { mutableStateOf<List<RadioStation>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(radio.error) { if (radio.error != null) errorMessage = radio.error }
+    LaunchedEffect(radio.error) {
+        if (radio.error != null) Toast.makeText(context, radio.error, Toast.LENGTH_LONG).show()
+    }
     var editingStation by remember { mutableStateOf<RadioStation?>(null) }
     var deletingStation by remember { mutableStateOf<RadioStation?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }

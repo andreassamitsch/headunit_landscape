@@ -1149,9 +1149,9 @@ fun MetrolistApp(
                     val keyboardController = LocalSoftwareKeyboardController.current
                     val hapticManager = rememberMetrolistHaptics()
 
-                    val isPlayerExpandedOrExpanding by remember(playerBottomSheetState) {
+                    val isPlayerExpandedOrExpanding by remember(playerBottomSheetState, dudu7VehicleMode.value) {
                         derivedStateOf {
-                            playerBottomSheetState.isExpanded || playerBottomSheetState.progress > 0f
+                            !dudu7VehicleMode.value && (playerBottomSheetState.isExpanded || playerBottomSheetState.progress > 0f)
                         }
                     }
 
@@ -1177,7 +1177,7 @@ fun MetrolistApp(
                     val activeImport by PlaylistImportStatusManager.activeImport.collectAsState()
                     val hostView = LocalView.current
                     val keepScreenOn =
-                        (isPlayerExpanded && Settings.shared.keepScreenOnMode.keepsAwake(isPlaying, lyricsVisible)) ||
+                        (!dudu7VehicleMode.value && isPlayerExpanded && Settings.shared.keepScreenOnMode.keepsAwake(isPlaying, lyricsVisible)) ||
                             (currentRoute in setOf(Screen.PlaylistImport, Screen.BackupRestore) && activeImport?.isRunning == true)
                     DisposableEffect(hostView, keepScreenOn) {
                         hostView.keepScreenOn = keepScreenOn

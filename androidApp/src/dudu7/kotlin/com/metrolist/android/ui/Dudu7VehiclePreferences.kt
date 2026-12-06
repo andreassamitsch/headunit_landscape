@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
-import androidx.datastore.preferences.core.Preferences
+import com.metrolist.shared.settings.Settings
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -82,7 +82,7 @@ internal object Dudu7VehicleSettings {
                 val keys = setOf("dudu7AlwaysStartPlayer", "dudu7StartWithLyrics", "dudu7PlayerPaneWeight", "dudu7FrostedIce",
                     "dudu7FrostedGlassStrength", "dudu7FrostedBlurStrength", "dudu7FrostTextureEnabled", "dudu7FrostTextureStrength",
                     "dudu7BackgroundBlurStrength", "dudu7BackgroundBottomScrimStrength", "dudu7AutoCenterQueue",
-                    "dudu7SwipeToRemoveQueue", "keepScreenOn", "webRadioViewType", "fmRadioViewType")
+                    "dudu7SwipeToRemoveQueue", "keepScreenOn", "webRadioViewType", "fmRadioViewType", "queueEditLock", "resumeOnBluetoothConnect")
                 val edit = prefs.edit()
                 data.asMap().forEach { (key, value) ->
                     if (key.name in keys && !prefs.contains(key.name)) when (value) {
@@ -93,6 +93,8 @@ internal object Dudu7VehicleSettings {
                     }
                 }
                 check(edit.commit())
+                Settings.shared.isQueueLocked = prefs.getBoolean("queueEditLock", false)
+                Settings.shared.resumeOnBluetoothConnect = prefs.getBoolean("resumeOnBluetoothConnect", true)
             } finally {
                 job.cancelAndJoin()
                 dir.deleteRecursively()
