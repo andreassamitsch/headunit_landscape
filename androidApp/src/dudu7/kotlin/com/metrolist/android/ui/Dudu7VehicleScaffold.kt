@@ -189,26 +189,41 @@ internal fun Dudu7VehicleScaffold(
     }
     val colors = MaterialTheme.colorScheme
     val fallback = colors.surface
-    var dominant by remember { mutableStateOf(fallback) }
+    // Key both values to the current artwork: cancelled loads cannot leave
+    // another song's accent behind. Reuse the original KMP palette extractor.
+    var dominant by remember(artwork, fallback) { mutableStateOf(fallback) }
+    var artworkAccent by remember(artwork, fallback) { mutableStateOf<Color?>(null) }
     LaunchedEffect(artwork, fallback) {
-        dominant = fallback
         if (!artwork.isNullOrBlank()) {
             try {
-                dominant = PlayerColorExtractor.extractColors(context, coil3.SingletonImageLoader.get(context), artwork, fallback)?.dominant ?: fallback
+                val extracted = PlayerColorExtractor.extractColors(context, coil3.SingletonImageLoader.get(context), artwork, fallback)
+                dominant = extracted?.dominant ?: fallback
+                artworkAccent = extracted?.takeIf { it.dominant != fallback }?.gradient?.firstOrNull()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { Timber.w(e, "Could not extract Dudu7 artwork color") }
         }
     }
-    // Keep all Material container/content pairs coherent. Translucency belongs on the
-    // vehicle pane backdrop, not on dialog/artist/menu surfaces.
     val textColor = Color.White
-    val accent = colors.primary.takeIf { it.luminance() >= 0.45f } ?: Color(0xFFE5E5E5)
-    val playerColors = darkColorScheme(
-        primary = accent, onPrimary = Color.Black,
-        primaryContainer = accent, onPrimaryContainer = Color.Black,
-        secondary = Color(0xFFD8D8D8), onSecondary = Color.Black,
-        onSurface = Color.White, onSurfaceVariant = Color(0xFFE0E0E0),
-    )
+    val palette = remember(artworkAccent, colors.primary) {
+        vehicleAccentPalette(artworkAccent ?: colors.primary)
+    }
+    val playerColors = remember(palette) {
+        darkColorScheme(
+            primary = palette.accent, onPrimary = palette.onAccent,
+            primaryContainer = palette.selected, onPrimaryContainer = palette.onSelected,
+            secondary = Color(0xFFD8D8D8), onSecondary = Color.Black,
+            secondaryContainer = palette.inactiveTrack, onSecondaryContainer = Color.White,
+            tertiary = palette.accent, onTertiary = palette.onAccent,
+            onSurface = Color.White, onSurfaceVariant = Color(0xFFE0E0E0),
+        )
+    }
+    val dynamicPaneBase = remember(colors, palette) {
+        colors.copy(
+            primary = palette.selected, onPrimary = palette.onSelected,
+            primaryContainer = palette.selected, onPrimaryContainer = palette.onSelected,
+            tertiary = palette.selected, onTertiary = palette.onSelected,
+        )
+    }
     val glassAlpha = prefs.glass.coerceIn(0, 100) / 100f
     // Keep popup/container colors dark and readable, while page backgrounds let
     // the actual blurred artwork show through. Queue rows use their own glass tint.
@@ -222,7 +237,7 @@ internal fun Dudu7VehicleScaffold(
         surfaceContainerLow = playerColors.surfaceContainerLow.copy(alpha = 0.36f),
         surfaceContainer = playerColors.surfaceContainer.copy(alpha = 0.90f),
         surfaceTint = Color.Transparent,
-    ) else colors
+    ) else dynamicPaneBase
     val videoVisible by connection.isVideoViewerVisible.collectAsState()
     val videoResource by connection.videoPlaybackResource.collectAsState()
     val videoActive = ui.isVideoModeActive && videoVisible
@@ -299,7 +314,7 @@ internal fun Dudu7VehicleScaffold(
         backdropSize = it.size
         backdropOrigin = it.positionInRoot()
     }) {
-        MaterialTheme(colorScheme = if (prefs.frosted) playerColors else colors) {
+        MaterialTheme(colorScheme = if (prefs.frosted) playerColors else dynamicPaneBase) {
             Dudu7UpdateEntry(showButton = false, requestOpen = updateRequest)
             if (sleepTimerOpen) SleepTimerDialog(
                 state = sleepTimer, onDismiss = { sleepTimerOpen = false },
@@ -324,10 +339,10 @@ internal fun Dudu7VehicleScaffold(
                             onArtist = { id -> selected = "LIBRARY"; onArtist(id) },
                             titleColor = textColor,
                             secondaryTextColor = textColor.copy(alpha = 0.76f),
-                            playButtonContainerColor = textColor,
-                            playButtonContentColor = if (textColor == Color.White) Color.Black else Color.White,
+                            playButtonContainerColor = palette.accent,
+                            playButtonContentColor = palette.onAccent,
                             sideButtonContentColor = textColor,
-                            actionColor = textColor,
+                            actionColor = palette.accent,
                         )
                     }
                 } else {
@@ -403,8 +418,8 @@ internal fun Dudu7VehicleScaffold(
                     isFavorite = if (isRadio) radio.resolvedSong?.id?.let { it in likedIds } == true else ui.isLiked, likeEnabled = if (isRadio) radio.resolvedSong != null else song != null,
                     showRecognition = isRadio && radio.resolvedSong == null,
                     recognitionInProgress = radio.recognizing, shuffleModeEnabled = !isRadio && ui.isShuffleOn, repeatMode = if (isRadio) 0 else ui.repeatMode,
-                    textColor = textColor, playButtonContainerColor = textColor,
-                    playButtonContentColor = if (textColor == Color.White) Color.Black else Color.White, sideButtonContentColor = textColor,
+                    textColor = textColor, playButtonContainerColor = palette.accent,
+                    playButtonContentColor = palette.onAccent, sideButtonContentColor = textColor,
                     onPrevious = { if (isRadio) radioHost?.adjacent(false) else connection.skipToPrevious() },
                     onPlayPause = { when {
                         guest -> connection.toggleVehicleGuestMute()
@@ -469,7 +484,7 @@ internal fun Dudu7VehicleScaffold(
                                                     Icon(painterResource(R.drawable.dudu7_mic), "Sprachsuche", tint = itemColor, modifier = Modifier.clickable(onClick = voice))
                                                 } else Icon(painterResource(tab.icon), tab.label, tint = itemColor) },
                                                 text = { Text(tab.label, maxLines = 1, color = itemColor) })
-                                            if (selected == tab.id) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).width(30.dp).height(3.dp).clip(RoundedCornerShape(50)).background(itemColor))
+                                            if (selected == tab.id) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).width(30.dp).height(3.dp).clip(RoundedCornerShape(50)).background(paneColors.primary))
                                         }
                                     }
                                 }

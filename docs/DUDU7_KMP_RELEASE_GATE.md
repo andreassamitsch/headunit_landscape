@@ -29,3 +29,6 @@ The user explicitly requests the new APK through the integrated updater rather t
 
 ## Follow-up device-test delivery (#240–241)
 User device photos of 1410033 show residual empty queue header and sharply recognizable artwork behind text. Remove normal embedded queue header entirely, retain selection header and move lock beside horizontal filter shelf. Provide software artwork blur and aligned independently blurred pane to avoid Android RenderEffect/GPU dependence; normal and TV UI defaults unchanged. Explicit device-test updater delivery continues previous user-requested updater workflow for the exact marked candidate `[dudu7-updater-test-240-241]`, minimum version 1410033, all CI/signing/ABI/hash checks; actual visual verification on Dudu7 still required, no merge/main change.
+
+## Artwork accent correction (#242)
+Vehicle-only palette uses original PlayerColorExtractor gradient accent for player controls, radio actions, selected queue rows and chips, and tab marker. Tone adaptation and contrast tests; software backdrop and glass tint unchanged. Explicit device-test updater marker `[dudu7-updater-test-242]`, minimum version 1410034, all existing gates unchanged; visual confirmation remains required.

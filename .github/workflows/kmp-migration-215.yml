@@ -178,7 +178,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/dudu7-legacy-test.keystore"
   publish-requested-device-test:
     needs: [import, build]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/kmp-migration-215' && contains(github.event.head_commit.message, '[dudu7-updater-test-240-241]')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/kmp-migration-215' && contains(github.event.head_commit.message, '[dudu7-updater-test-242]')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -217,7 +217,7 @@ jobs:
           # against the currently published updater release, using the same API contract.
           gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" > /tmp/releases.json
           previous=$(jq -r '[.[] | select(.draft == false and (.tag_name | startswith("dudu7-v")) and any(.assets[]; .name == "dudu7-update.json"))][0].tag_name // empty' /tmp/releases.json)
-          minimum=1410033
+          minimum=1410034
           if [[ -n "$previous" ]]; then
             gh release download "$previous" -R "$GITHUB_REPOSITORY" -p dudu7-update.json -O /tmp/previous.json
             published=$(jq -er '.versionCode | select(type == "number")' /tmp/previous.json)
@@ -233,8 +233,8 @@ jobs:
             echo "Release already exists; inspect it rather than overwriting."
             exit 1
           fi
-          printf '%s\n' 'Gerätetest-Prerelease, ausdrücklich zur Bereitstellung im integrierten dudu7-Updater angefordert. Alle CI-Builds und Unit-Tests erfolgreich; tatsächlicher Gerätetest der neuen Änderungen (Queue-Pills und Frosted Glass) steht aus. Vor Upgrade Backup empfohlen. Main bleibt unverändert.' > /tmp/release-notes.md
-          printf '\n\nSource: %s\nCI run: %s\nIssues: #240 #241\n' "$sha" "$run" >> /tmp/release-notes.md
+          printf '%s\n' 'Gerätetest-Prerelease, ausdrücklich zur Bereitstellung im integrierten dudu7-Updater angefordert. Alle CI-Builds und Unit-Tests erfolgreich; tatsächlicher Gerätetest der neuen Änderungen (dynamische Artwork-Farben) steht aus. Vor Upgrade Backup empfohlen. Main bleibt unverändert.' > /tmp/release-notes.md
+          printf '\n\nSource: %s\nCI run: %s\nIssues: #242\n' "$sha" "$run" >> /tmp/release-notes.md
           # Draft until all verified files are uploaded. Existing updater skips drafts.
           gh release create "$tag" "$apk" verified/dudu7-update.json "verified/$(basename "$apk").sha256" -R "$GITHUB_REPOSITORY" --target "$sha" --draft --prerelease --title "MetroList dudu7 $version ($code)" --notes-file /tmp/release-notes.md
           gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,assets | jq -e '.isDraft and ([.assets[].name] | sort) == ["dudu7-update.json","metrolist-dudu7-device-test.apk","metrolist-dudu7-device-test.apk.sha256"]' >/dev/null
