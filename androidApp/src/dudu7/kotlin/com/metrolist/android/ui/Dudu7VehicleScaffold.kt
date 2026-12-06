@@ -18,7 +18,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import com.metrolist.shared.ui.player.LocalVehicleQueueGlassAlpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
@@ -200,11 +205,24 @@ internal fun Dudu7VehicleScaffold(
     val accent = colors.primary.takeIf { it.luminance() >= 0.45f } ?: Color(0xFFE5E5E5)
     val playerColors = darkColorScheme(
         primary = accent, onPrimary = Color.Black,
+        primaryContainer = accent, onPrimaryContainer = Color.Black,
         secondary = Color(0xFFD8D8D8), onSecondary = Color.Black,
         onSurface = Color.White, onSurfaceVariant = Color(0xFFE0E0E0),
     )
-    val glassAlpha = (prefs.glass / 100f).coerceIn(0.35f, 1f)
-    val paneColors = if (prefs.frosted) playerColors else colors
+    val glassAlpha = prefs.glass.coerceIn(0, 100) / 100f
+    // Keep popup/container colors dark and readable, while page backgrounds let
+    // the actual blurred artwork show through. Queue rows use their own glass tint.
+    val paneColors = if (prefs.frosted) playerColors.copy(
+        background = playerColors.background.copy(alpha = 0.12f),
+        surface = playerColors.surface.copy(alpha = 0.18f),
+        surfaceDim = playerColors.surfaceDim.copy(alpha = 0.22f),
+        surfaceBright = playerColors.surfaceBright.copy(alpha = 0.65f),
+        surfaceVariant = playerColors.surfaceVariant.copy(alpha = 0.65f),
+        surfaceContainerLowest = playerColors.surfaceContainerLowest.copy(alpha = 0.18f),
+        surfaceContainerLow = playerColors.surfaceContainerLow.copy(alpha = 0.36f),
+        surfaceContainer = playerColors.surfaceContainer.copy(alpha = 0.90f),
+        surfaceTint = Color.Transparent,
+    ) else colors
     val videoVisible by connection.isVideoViewerVisible.collectAsState()
     val videoResource by connection.videoPlaybackResource.collectAsState()
     val videoActive = ui.isVideoModeActive && videoVisible
@@ -220,7 +238,11 @@ internal fun Dudu7VehicleScaffold(
     var updateRequest by rememberSaveable { mutableStateOf(0) }
     var sleepTimerOpen by rememberSaveable { mutableStateOf(false) }
     val sleepTimer by connection.sleepTimerState.collectAsState()
-    val haze = rememberVehicleHazeState()
+    var backdropSize by remember { mutableStateOf(IntSize.Zero) }
+    var backdropOrigin by remember { mutableStateOf(Offset.Zero) }
+    var paneOrigin by remember { mutableStateOf(Offset.Zero) }
+    val density = LocalDensity.current.density
+    val blurred = rememberVehicleBackdrop(artwork, backdropSize, density, prefs.backgroundBlur, if (prefs.frosted) prefs.blur else 0)
     var showLyrics by rememberSaveable { mutableStateOf(prefs.startLyrics) }
     LaunchedEffect(prefs.startLyrics) { showLyrics = prefs.startLyrics }
     LaunchedEffect(showLyrics, ui.currentSong?.id, isRadio) {
@@ -273,8 +295,11 @@ internal fun Dudu7VehicleScaffold(
     LaunchedEffect(selected, radioHost) {
         if (selected == "PHYSICAL_RADIO" && radioHost != null && !fmSelected) radioHost.startFm()
     }
-    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
-        MaterialTheme(colorScheme = paneColors) {
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().onGloballyPositioned {
+        backdropSize = it.size
+        backdropOrigin = it.positionInRoot()
+    }) {
+        MaterialTheme(colorScheme = if (prefs.frosted) playerColors else colors) {
             Dudu7UpdateEntry(showButton = false, requestOpen = updateRequest)
             if (sleepTimerOpen) SleepTimerDialog(
                 state = sleepTimer, onDismiss = { sleepTimerOpen = false },
@@ -283,12 +308,10 @@ internal fun Dudu7VehicleScaffold(
             )
         }
         val portrait = maxHeight > maxWidth
-        Box(Modifier.fillMaxSize().vehicleHazeSource(haze).background(dominant)) {
-            if (artwork != null) {
-                AsyncImage(model = artwork, contentDescription = null, modifier = Modifier.fillMaxSize().blur(prefs.backgroundBlur.dp), contentScale = ContentScale.Crop)
-            }
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.58f), Color.Black.copy(alpha = (prefs.backgroundScrim / 100f).coerceAtLeast(0.60f))))))
-        }
+        VehicleBackdropCanvas(
+            bitmap = blurred?.background, rootSize = backdropSize, origin = Offset.Zero,
+            base = dominant, scrim = prefs.backgroundScrim, modifier = Modifier.fillMaxSize(),
+        )
         VehicleAdaptivePaneLayout(portrait, DUDU7_PLAYER_FRACTION, Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 8.dp)) {
             Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (fmSelected) {
@@ -418,12 +441,19 @@ internal fun Dudu7VehicleScaffold(
             }
             val shape = RoundedCornerShape(if (prefs.frosted) 24.dp else 12.dp)
             Surface(shape = shape, color = if (prefs.frosted) Color.Transparent else colors.surfaceContainer, contentColor = paneColors.onSurface,
-                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp).clip(shape)
-                    .vehicleHazeEffect(haze, prefs.frosted, prefs.blur.dp)) {
-                Box(Modifier.fillMaxSize()) {
-                    if (prefs.frosted) Box(Modifier.fillMaxSize().background(paneColors.surfaceContainer.copy(alpha = glassAlpha)))
+                tonalElevation = 0.dp,
+                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp).clip(shape)) {
+                Box(Modifier.fillMaxSize().onGloballyPositioned { paneOrigin = it.positionInRoot() }) {
+                    if (prefs.frosted) {
+                        VehicleBackdropCanvas(
+                            bitmap = blurred?.glass, rootSize = backdropSize, origin = paneOrigin - backdropOrigin,
+                            base = dominant, scrim = prefs.backgroundScrim, modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(Modifier.fillMaxSize().background(playerColors.surface.copy(alpha = glassAlpha)))
+                    }
                     if (prefs.frosted && prefs.texture) FrostTextureOverlay(prefs.textureStrength, Modifier.fillMaxSize())
                     MaterialTheme(colorScheme = paneColors) {
+                        CompositionLocalProvider(LocalVehicleQueueGlassAlpha provides (if (prefs.frosted) 0.22f + 0.48f * glassAlpha else null)) {
                         Column(Modifier.fillMaxSize()) {
                             val tabColor = paneColors.onSurface
                             LazyRow(state = tabState, modifier = Modifier.fillMaxWidth().height(64.dp)
@@ -464,6 +494,7 @@ internal fun Dudu7VehicleScaffold(
                                     else -> CompositionLocalProvider(LocalCompactVehiclePlaylist provides true) { content() }
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -511,7 +542,7 @@ private fun Dudu7VehicleSettingsPane(p: Dudu7VehiclePreferences, change: (Dudu7V
         Toggle("Frost-Textur", p.texture) { change(p.copy(texture = it)) }
         Scale("Texturstärke", p.textureStrength, 100) { change(p.copy(textureStrength = it)) }
         Scale("Hintergrundunschärfe", p.backgroundBlur, 160) { change(p.copy(backgroundBlur = it)) }
-        Scale("Hintergrundabdunklung (Mindestkontrast aktiv)", p.backgroundScrim, 100) { change(p.copy(backgroundScrim = it)) }
+        Scale("Hintergrundabdunklung", p.backgroundScrim, 100) { change(p.copy(backgroundScrim = it)) }
         Toggle("Bildschirm eingeschaltet lassen", p.keepScreenOn) { change(p.copy(keepScreenOn = it)) }
         var resumeBluetooth by remember { mutableStateOf(Settings.shared.resumeOnBluetoothConnect) }
         Toggle("Nach Bluetooth-Verbindung fortsetzen", resumeBluetooth) { resumeBluetooth = it; Settings.shared.resumeOnBluetoothConnect = it }

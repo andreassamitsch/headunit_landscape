@@ -79,6 +79,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
@@ -190,6 +191,10 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
+
+/** Optional vehicle-only row tint. Other platforms keep their native queue colors. */
+val LocalVehicleQueueGlassAlpha = staticCompositionLocalOf<Float?> { null }
+
 
 private val queueHorizontalInset = 12.dp
 private val queueItemGap = 4.dp
@@ -547,7 +552,7 @@ fun QueueScreen(
             ) {
                 Spacer(modifier = Modifier.height(4.dp))
 
-                PlaylistHeader(
+                if (!embeddedVehiclePanel || hasSelection) PlaylistHeader(
                     playlist = state.playlist,
                     hidePlaylistTitle = embeddedVehiclePanel,
                     shape =
@@ -597,7 +602,40 @@ fun QueueScreen(
                     )
                 }
 
-                if (state.chips.isNotEmpty()) {
+                if (embeddedVehiclePanel && !hasSelection) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (state.chips.isNotEmpty()) {
+                            ChipShelf(
+                                options = state.chips,
+                                selectedOption = state.chips.firstOrNull(RadioQueueChip::isSelected),
+                                onSelectionChange = { chip -> chip?.let { onEvent(QueueEvent.SelectChip(it.id)) } },
+                                label = { chip -> chip.title },
+                                selectionRequired = true,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                            )
+                        } else Spacer(Modifier.weight(1f))
+                        if (state.isQueueLoading) ContainedLoadingIndicator(Modifier.size(24.dp), label = stringResource(Res.string.queue_loading))
+                        FilledTonalIconToggleButton(
+                            checked = isUnlocked,
+                            onCheckedChange = { unlocked ->
+                                if (!unlocked) onEvent(QueueEvent.ClearSelection)
+                                Settings.shared.isQueueLocked = !unlocked
+                            },
+                            modifier = Modifier.size(40.dp),
+                            shapes = IconButtonDefaults.toggleableShapes(),
+                        ) {
+                            Icon(
+                                imageVector = if (isUnlocked) MetrolistIcons.Rounded.LockOpen else MetrolistIcons.Rounded.Lock,
+                                contentDescription = stringResource(if (isUnlocked) Res.string.lock_queue else Res.string.unlock_queue),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                } else if (state.chips.isNotEmpty()) {
                     ChipShelf(
                         options = state.chips,
                         selectedOption = state.chips.firstOrNull(RadioQueueChip::isSelected),
@@ -1435,7 +1473,10 @@ private fun TrackItem(
             subtitle =
                 if (isSelected || isMoving) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.secondary,
         )
-    val backgroundColor = colors.container
+    val glassRowAlpha = LocalVehicleQueueGlassAlpha.current
+    val backgroundColor = if (embeddedVehiclePanel && !isActive && !isSelected && !isMoving && glassRowAlpha != null) {
+        colors.container.copy(alpha = glassRowAlpha)
+    } else colors.container
     val contentColor = colors.content
     val secondaryContentColor = colors.subtitle
     val durationText = remember(track.duration, isActive, currentDuration) { track.durationText(isActive, currentDuration) }
