@@ -16,6 +16,7 @@ object VehicleTabOrderStore {
             "PHYSICAL_RADIO",
             "SEARCH",
             "HISTORY",
+            "VEHICLE_SETTINGS",
         )
 
     fun read(

@@ -24,7 +24,7 @@ import com.metrolist.music.update.Dudu7UpdateManager
 import com.metrolist.music.update.Dudu7UpdatePhase
 
 @Composable
-internal fun Dudu7UpdateEntry() {
+internal fun Dudu7UpdateEntry(showButton: Boolean = true, requestOpen: Int = 0) {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     val manager = remember(context.applicationContext) { Dudu7UpdateManager(context) }
@@ -36,7 +36,13 @@ internal fun Dudu7UpdateEntry() {
     LaunchedEffect(state.phase) {
         if (BuildConfig.IS_DUDU7_CANDIDATE && state.phase == Dudu7UpdatePhase.AVAILABLE) open = true
     }
-    TextButton(onClick = {
+    LaunchedEffect(requestOpen) {
+        if (requestOpen > 0) {
+            open = true
+            if (state.phase in setOf(Dudu7UpdatePhase.IDLE, Dudu7UpdatePhase.CURRENT, Dudu7UpdatePhase.ERROR)) manager.checkForUpdates()
+        }
+    }
+    if (showButton) TextButton(onClick = {
         open = true
         if (state.phase == Dudu7UpdatePhase.IDLE) manager.checkForUpdates()
     }) { Text("Updates") }

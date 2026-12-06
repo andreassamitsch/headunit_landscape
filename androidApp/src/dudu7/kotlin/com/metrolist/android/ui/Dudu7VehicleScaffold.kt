@@ -36,6 +36,10 @@ import com.metrolist.android.R
 import com.metrolist.android.listentogether.AndroidListenTogetherManager
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import com.metrolist.android.ui.player.MusicVideoSurface
+import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.components.SleepTimerDialog
 import com.metrolist.android.playback.Dudu7RadioRegistry
 import com.metrolist.android.playback.Dudu7WebRadioHost
 import com.metrolist.android.playback.Dudu7WebRadioState
@@ -69,10 +73,11 @@ private val vehicleTabs = listOf(
     VehicleTab("PHYSICAL_RADIO", "FM", R.drawable.dudu7_radio),
     VehicleTab("SEARCH", "Suche", R.drawable.dudu7_search),
     VehicleTab("HISTORY", "Hörverlauf", R.drawable.dudu7_history),
+    VehicleTab("VEHICLE_SETTINGS", "Einstellungen", R.drawable.dudu7_settings),
 )
 private val paneTabs = setOf("QUEUE", "WEBRADIO", "PHYSICAL_RADIO", "VEHICLE_SETTINGS")
 private val tabRoutes = mapOf("HOME" to "home", "QUEUE" to "vehicle_queue", "LIBRARY" to "library",
-    "WEBRADIO" to "vehicle_webradio", "PHYSICAL_RADIO" to "vehicle_physical_radio", "SEARCH" to "search", "HISTORY" to "history")
+    "WEBRADIO" to "vehicle_webradio", "PHYSICAL_RADIO" to "vehicle_physical_radio", "SEARCH" to "search", "HISTORY" to "history", "VEHICLE_SETTINGS" to "vehicle_settings")
 
 @Composable
 internal fun rememberDudu7VehicleMode(isTv: Boolean): MutableState<Boolean> {
@@ -131,7 +136,7 @@ internal fun Dudu7VehicleScaffold(
             ?.takeIf { id -> available.any { it.id == id } } ?: "QUEUE")
     }
     var ordered by remember(available) {
-        mutableStateOf(VehicleTabOrderStore.read(context, available.map { it.id }).mapNotNull { id -> available.find { it.id == id } })
+        mutableStateOf(VehicleTabOrderStore.read(context, available.filter { it.id != "VEHICLE_SETTINGS" }.map { it.id }).mapNotNull { id -> available.find { it.id == id } })
     }
     val tabState = rememberLazyListState()
     val reorder = rememberReorderableLazyListState(tabState) { from, to ->
@@ -178,18 +183,29 @@ internal fun Dudu7VehicleScaffold(
             catch (e: Exception) { Timber.w(e, "Could not extract Dudu7 artwork color") }
         }
     }
-    val textColor = if (dominant.luminance() > 0.45f && prefs.backgroundScrim < 30) Color.Black else Color.White
-    val glassAlpha = prefs.glass / 100f
-    val paneColors = if (prefs.frosted) colors.copy(
-        background = colors.background.copy(alpha = glassAlpha),
-        surface = colors.surface.copy(alpha = glassAlpha),
-        surfaceContainer = colors.surfaceContainer.copy(alpha = glassAlpha),
-        surfaceContainerHigh = colors.surfaceContainerHigh.copy(alpha = glassAlpha),
-        onSurface = textColor,
-        onSurfaceVariant = textColor.copy(alpha = 0.76f),
-        primary = textColor,
-        onPrimary = if (textColor == Color.White) Color.Black else Color.White,
-    ) else colors
+    // Keep all Material container/content pairs coherent. Translucency belongs on the
+    // vehicle pane backdrop, not on dialog/artist/menu surfaces.
+    val textColor = Color.White
+    val accent = colors.primary.takeIf { it.luminance() >= 0.45f } ?: Color(0xFFE5E5E5)
+    val playerColors = darkColorScheme(
+        primary = accent, onPrimary = Color.Black,
+        secondary = Color(0xFFD8D8D8), onSecondary = Color.Black,
+        onSurface = Color.White, onSurfaceVariant = Color(0xFFE0E0E0),
+    )
+    val glassAlpha = (prefs.glass / 100f).coerceIn(0.35f, 1f)
+    val paneColors = if (prefs.frosted) playerColors else colors
+    val videoVisible by connection.isVideoViewerVisible.collectAsState()
+    val videoResource by connection.videoPlaybackResource.collectAsState()
+    val videoActive = ui.isVideoModeActive && videoVisible
+    val showVideo = !isRadio && videoActive && videoResource?.hasVideo == true
+    val videoAvailable = !isRadio && !AndroidListenTogetherManager.isGuestPlaybackLocked &&
+        Settings.shared.musicVideoPlaybackEnabled && song != null &&
+        (ui.isVideoAvailable || ui.isVideoModeActive)
+    val canCoverSeek by rememberUpdatedState(!isRadio && duration > 0 && song?.isLive != true &&
+        videoResource?.isLive != true && !AndroidListenTogetherManager.isGuestPlaybackLocked)
+    var updateRequest by rememberSaveable { mutableStateOf(0) }
+    var sleepTimerOpen by rememberSaveable { mutableStateOf(false) }
+    val sleepTimer by connection.sleepTimerState.collectAsState()
     val haze = rememberVehicleHazeState()
     var showLyrics by rememberSaveable { mutableStateOf(prefs.startLyrics) }
     LaunchedEffect(prefs.startLyrics) { showLyrics = prefs.startLyrics }
@@ -233,14 +249,22 @@ internal fun Dudu7VehicleScaffold(
         if (selected == "PHYSICAL_RADIO" && radioHost != null && !fmSelected) radioHost.startFm()
     }
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
+        MaterialTheme(colorScheme = paneColors) {
+            Dudu7UpdateEntry(showButton = false, requestOpen = updateRequest)
+            if (sleepTimerOpen) SleepTimerDialog(
+                state = sleepTimer, onDismiss = { sleepTimerOpen = false },
+                onStart = connection::startSleepTimer, onStopAfterCurrentSong = connection::stopAfterCurrentSong,
+                onCancelTimer = connection::cancelSleepTimer,
+            )
+        }
         val portrait = maxHeight > maxWidth
         Box(Modifier.fillMaxSize().vehicleHazeSource(haze).background(dominant)) {
             if (artwork != null) {
                 AsyncImage(model = artwork, contentDescription = null, modifier = Modifier.fillMaxSize().blur(prefs.backgroundBlur.dp), contentScale = ContentScale.Crop)
             }
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.08f), Color.Black.copy(alpha = prefs.backgroundScrim / 100f)))))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.58f), Color.Black.copy(alpha = (prefs.backgroundScrim / 100f).coerceAtLeast(0.60f))))))
         }
-        VehicleAdaptivePaneLayout(portrait, prefs.paneWeight, Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 8.dp)) {
+        VehicleAdaptivePaneLayout(portrait, DUDU7_PLAYER_FRACTION, Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 8.dp)) {
             Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (fmSelected) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -259,15 +283,7 @@ internal fun Dudu7VehicleScaffold(
                         )
                     }
                 } else {
-                Box(Modifier.weight(1f).fillMaxWidth().pointerInput(isRadio, song?.id) {
-                    if (!isRadio) {
-                        var distance = 0f
-                        detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
-                            if (distance > 72.dp.toPx()) connection.skipToPrevious()
-                            if (distance < -72.dp.toPx()) connection.skipToNext()
-                        }) { change, amount -> change.consume(); distance += amount }
-                    }
-                }, contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(2.dp).clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
                     if (showLyrics && !isRadio) {
                         LyricsView(
                             noLyricsText = "Keine Liedtexte verfügbar", autoScrollText = "Automatisch scrollen", lyricsProvidedBy = { "Liedtexte von " + it },
@@ -277,22 +293,59 @@ internal fun Dudu7VehicleScaffold(
                             onSeek = { ms, source -> connection.seekTo(ms, source) }, textColor = textColor,
                             songId = ui.currentSong?.id, modifier = Modifier.fillMaxSize(),
                         )
-                    } else if (artwork != null) {
-                        AsyncImage(model = artwork, contentDescription = null,
-                            modifier = Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(12.dp)).clickable(enabled = !isRadio) { showLyrics = !showLyrics },
-                            contentScale = ContentScale.Fit)
+                        IconButton(
+                            onClick = { showLyrics = false },
+                            modifier = Modifier.align(Alignment.TopStart).background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(24.dp)),
+                        ) { Icon(painterResource(R.drawable.dudu7_lyrics), "Zurück zum Cover", tint = Color.White) }
                     } else {
-                        Icon(painterResource(R.drawable.dudu7_music_note), contentDescription = null, tint = textColor.copy(alpha = 0.6f), modifier = Modifier.size(72.dp))
+                        if (showVideo) {
+                            MusicVideoSurface(
+                                player = connection.videoPlayer, artworkUrl = artwork,
+                                modifier = Modifier.fillMaxSize(), cornerRadius = 12.dp,
+                                fillContainer = true, cropVideoToFill = false, showControls = false,
+                            )
+                        } else if (artwork != null) {
+                            AsyncImage(model = artwork, contentDescription = null,
+                                modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        } else {
+                            Icon(painterResource(R.drawable.dudu7_music_note), contentDescription = null, tint = textColor.copy(alpha = 0.8f), modifier = Modifier.size(72.dp))
+                        }
+                        if (!isRadio && song != null) {
+                            Box(Modifier.matchParentSize()
+                                .pointerInput(song?.id) {
+                                    detectTapGestures(
+                                        onTap = { showLyrics = true },
+                                        onDoubleTap = { offset ->
+                                            if (canCoverSeek) viewModel.seekBy(dudu7CoverSeekDelta(offset.x, size.width))
+                                        },
+                                    )
+                                }
+                                .pointerInput(song?.id) {
+                                    var distance = 0f
+                                    detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
+                                        if (!guest && distance > 72.dp.toPx()) connection.skipToPrevious()
+                                        if (!guest && distance < -72.dp.toPx()) connection.skipToNext()
+                                    }) { change, amount -> change.consume(); distance += amount }
+                                })
+                        }
                     }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    IconButton(onClick = { showLyrics = !showLyrics }, enabled = !isRadio) {
-                        Icon(painterResource(R.drawable.dudu7_lyrics), "Liedtexte", tint = textColor)
+                    if (videoAvailable) {
+                        IconButton(
+                            onClick = { showLyrics = false; connection.setVideoMode(!videoActive) },
+                            enabled = !ui.isVideoModeResolving,
+                            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                                .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(24.dp)),
+                        ) {
+                            Icon(
+                                if (videoActive) MetrolistIcons.Outlined.Headphones else MetrolistIcons.Outlined.SmartDisplay,
+                                if (videoActive) "Nur Audio" else "Musikvideo anzeigen",
+                                tint = Color.White,
+                            )
+                        }
                     }
-                    IconButton(onClick = voice) { Icon(painterResource(R.drawable.dudu7_mic), "Sprachsuche", tint = textColor) }
-                    IconButton(onClick = { choose("VEHICLE_SETTINGS") }) { Icon(painterResource(R.drawable.dudu7_settings), "Dudu7-Einstellungen", tint = textColor) }
                 }
                 var seek by remember(song?.id) { mutableStateOf<Long?>(null) }
+                MaterialTheme(colorScheme = playerColors) {
                 VehiclePlayerControls(
                     title = if (fmSelected) fm?.displayStation ?: "FM" else if (isRadio) radio.stationName ?: "WebRadio" else song?.title ?: "Keine Wiedergabe",
                     artists = if (fmSelected) fm?.rt.orEmpty() else if (isRadio) radio.track ?: "WebRadio · Live" else song?.artists?.joinToString(", ") { it.name }.orEmpty(),
@@ -316,25 +369,20 @@ internal fun Dudu7VehicleScaffold(
                     fallbackContent = {},
                 )
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    if (fmSelected) {
-                        IconButton(onClick = voice) { Icon(painterResource(R.drawable.dudu7_mic), "Sprachsuche", tint = textColor) }
-                        IconButton(onClick = { choose("VEHICLE_SETTINGS") }) { Icon(painterResource(R.drawable.dudu7_settings), "Dudu7-Einstellungen", tint = textColor) }
-                    }
-                    Dudu7UpdateEntry()
                 }
             }
             val shape = RoundedCornerShape(if (prefs.frosted) 24.dp else 12.dp)
-            Surface(shape = shape, color = if (prefs.frosted) Color.Transparent else colors.surfaceContainer,
+            Surface(shape = shape, color = if (prefs.frosted) Color.Transparent else colors.surfaceContainer, contentColor = paneColors.onSurface,
                 modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp).clip(shape)
                     .vehicleHazeEffect(haze, prefs.frosted, prefs.blur.dp)) {
                 Box(Modifier.fillMaxSize()) {
-                    if (prefs.frosted) Box(Modifier.fillMaxSize().background(paneColors.surfaceContainer))
+                    if (prefs.frosted) Box(Modifier.fillMaxSize().background(paneColors.surfaceContainer.copy(alpha = glassAlpha)))
                     if (prefs.frosted && prefs.texture) FrostTextureOverlay(prefs.textureStrength, Modifier.fillMaxSize())
                     MaterialTheme(colorScheme = paneColors) {
                         Column(Modifier.fillMaxSize()) {
-                            val tabColor = if (prefs.frosted) textColor else colors.onSurface
-                            LazyRow(state = tabState, modifier = Modifier.fillMaxWidth().height(64.dp)
+                            val tabColor = paneColors.onSurface
+                            Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LazyRow(state = tabState, modifier = Modifier.weight(1f).height(64.dp)
                                 .background(if (prefs.frosted) tabColor.copy(alpha = 0.13f) else colors.surfaceContainerHigh).padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 itemsIndexed(ordered, key = { _, tab -> tab.id }) { _, tab ->
@@ -350,36 +398,31 @@ internal fun Dudu7VehicleScaffold(
                                     }
                                 }
                             }
+                            Tab(
+                                selected = selected == "VEHICLE_SETTINGS", onClick = { choose("VEHICLE_SETTINGS") },
+                                modifier = Modifier.width(76.dp).height(64.dp),
+                                selectedContentColor = tabColor, unselectedContentColor = tabColor.copy(alpha = 0.76f),
+                                icon = { Icon(painterResource(R.drawable.dudu7_settings), "Einstellungen") },
+                                text = { Text("Einst.", maxLines = 1) },
+                            )
+                            }
                             HorizontalDivider(color = tabColor.copy(alpha = 0.1f))
                             Box(Modifier.weight(1f).fillMaxWidth()) {
                                 when (selected) {
                                     "QUEUE" -> {
                                         val queueSession = rememberQueueSession(viewModel)
                                         LaunchedEffect(prefs.swipeRemove) { Settings.shared.swipeToRemoveFromQueue = prefs.swipeRemove }
-                                        LaunchedEffect(ui.currentQueueIndex, prefs.autoCenter) {
-                                            if (prefs.autoCenter && ui.currentQueueIndex >= 0) {
-                                                val list = queueSession.listState
-                                                val key = ui.queueEntryKeys.getOrNull(ui.currentQueueIndex)?.toString()
-                                                val current = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
-                                                if (current == null && list.layoutInfo.totalItemsCount > 0) {
-                                                    list.scrollToItem((ui.currentQueueIndex + 1).coerceIn(0, list.layoutInfo.totalItemsCount - 1))
-                                                }
-                                                val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
-                                                if (item != null) {
-                                                    val height = list.layoutInfo.viewportEndOffset - list.layoutInfo.viewportStartOffset
-                                                    list.animateScrollToItem(item.index, -(height - item.size).coerceAtLeast(0) / 2)
-                                                }
-                                            }
-                                        }
                                         QueueScreen(onClose = { choose("HOME") }, viewModel = viewModel, session = queueSession,
                                             onNavigateToAlbum = { selected = "LIBRARY"; onAlbum(it) },
                                             onNavigateToArtist = { selected = "LIBRARY"; onArtist(it) },
                                             onNavigateToListenTogether = { selected = "HOME"; onListenTogether() },
-                                            modifier = Modifier.fillMaxSize(), handleDismissalBack = false)
+                                            modifier = Modifier.fillMaxSize(), handleDismissalBack = false,
+                                            embeddedVehiclePanel = true, centerCurrentInVehicle = prefs.autoCenter,
+                                            onShowSleepTimer = { sleepTimerOpen = true })
                                     }
                                     "WEBRADIO" -> WebRadioScreen()
                                     "PHYSICAL_RADIO" -> PhysicalRadioScreen()
-                                    "VEHICLE_SETTINGS" -> Dudu7VehicleSettingsPane(prefs, changePrefs, onStandard = { mode.value = false }, onAllSettings = { selected = "HOME"; onNavigate("SETTINGS") })
+                                    "VEHICLE_SETTINGS" -> Dudu7VehicleSettingsPane(prefs, changePrefs, onStandard = { mode.value = false }, onAllSettings = { selected = "HOME"; onNavigate("SETTINGS") }, onUpdates = { updateRequest++ }, onVoice = voice, onSleepTimer = { sleepTimerOpen = true })
                                     else -> content()
                                 }
                             }
@@ -392,9 +435,12 @@ internal fun Dudu7VehicleScaffold(
 }
 
 @Composable
-private fun Dudu7VehicleSettingsPane(p: Dudu7VehiclePreferences, change: (Dudu7VehiclePreferences) -> Unit, onStandard: () -> Unit, onAllSettings: () -> Unit) {
+private fun Dudu7VehicleSettingsPane(p: Dudu7VehiclePreferences, change: (Dudu7VehiclePreferences) -> Unit, onStandard: () -> Unit, onAllSettings: () -> Unit, onUpdates: () -> Unit, onVoice: () -> Unit, onSleepTimer: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp)) {
         Text("Dudu7-Oberfläche", style = MaterialTheme.typography.titleLarge)
+        TextButton(onClick = onUpdates) { Text("Updates prüfen") }
+        TextButton(onClick = onVoice) { Text("Sprachsuche") }
+        TextButton(onClick = onSleepTimer) { Text("Sleep-Timer") }
         @Composable fun Toggle(label: String, checked: Boolean, set: (Boolean) -> Unit) {
             ListItem(headlineContent = { Text(label) }, trailingContent = { Switch(checked = checked, onCheckedChange = set) })
         }
@@ -404,15 +450,14 @@ private fun Dudu7VehicleSettingsPane(p: Dudu7VehiclePreferences, change: (Dudu7V
         }
         Toggle("Immer mit Player und Warteschlange starten", p.alwaysStart) { change(p.copy(alwaysStart = it)) }
         Toggle("Mit Songtext statt Cover starten", p.startLyrics) { change(p.copy(startLyrics = it)) }
-        Text("Player-Bereich: " + (p.paneWeight * 100).toInt() + " %")
-        Slider(p.paneWeight, { change(p.copy(paneWeight = it)) }, valueRange = 0.35f..0.65f)
+        Text("Player / rechter Bereich: 50 : 50")
         Toggle("Frosted Glass", p.frosted) { change(p.copy(frosted = it)) }
         Scale("Glasstärke", p.glass, 100) { change(p.copy(glass = it)) }
         Scale("Glasunschärfe", p.blur, 24) { change(p.copy(blur = it)) }
         Toggle("Frost-Textur", p.texture) { change(p.copy(texture = it)) }
         Scale("Texturstärke", p.textureStrength, 100) { change(p.copy(textureStrength = it)) }
         Scale("Hintergrundunschärfe", p.backgroundBlur, 160) { change(p.copy(backgroundBlur = it)) }
-        Scale("Hintergrundabdunklung", p.backgroundScrim, 100) { change(p.copy(backgroundScrim = it)) }
+        Scale("Hintergrundabdunklung (Mindestkontrast aktiv)", p.backgroundScrim, 100) { change(p.copy(backgroundScrim = it)) }
         Toggle("Bildschirm eingeschaltet lassen", p.keepScreenOn) { change(p.copy(keepScreenOn = it)) }
         var resumeBluetooth by remember { mutableStateOf(Settings.shared.resumeOnBluetoothConnect) }
         Toggle("Nach Bluetooth-Verbindung fortsetzen", resumeBluetooth) { resumeBluetooth = it; Settings.shared.resumeOnBluetoothConnect = it }

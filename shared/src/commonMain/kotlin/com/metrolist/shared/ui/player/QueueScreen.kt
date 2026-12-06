@@ -393,6 +393,8 @@ fun QueueScreen(
     session: QueueSession? = null,
     isDesktopPanel: Boolean = false,
     headerActions: @Composable RowScope.() -> Unit = {},
+    embeddedVehiclePanel: Boolean = false,
+    centerCurrentInVehicle: Boolean = true,
 ) {
     val lazyListState = session?.listState ?: rememberLazyListState()
     val hapticManager = rememberMetrolistHaptics()
@@ -459,7 +461,7 @@ fun QueueScreen(
             emptyList()
         }
     var hasScrolledToCurrent by remember { mutableStateOf(false) }
-    val queueHeadingCount = if (!isDesktopPanel && state.tracks.isNotEmpty()) 1 else 0
+    val queueHeadingCount = if (!embeddedVehiclePanel && !isDesktopPanel && state.tracks.isNotEmpty()) 1 else 0
     var tvScrollTarget by remember { mutableStateOf<TvReorderScrollTarget?>(null) }
     val trackKeys = remember(state.tracks) { state.tracks.map(QueueTrack::uniqueKey) }
     LaunchedEffect(tvScrollTarget, trackKeys, queueHeadingCount) {
@@ -488,8 +490,18 @@ fun QueueScreen(
                 ?: -1
         }
 
-    LaunchedEffect(currentListIndex) {
-        if (!hasScrolledToCurrent && currentListIndex >= 0) {
+    LaunchedEffect(currentListIndex, embeddedVehiclePanel, centerCurrentInVehicle) {
+        if (embeddedVehiclePanel) {
+            if (centerCurrentInVehicle && currentListIndex >= 0) {
+                lazyListState.scrollToItem(currentListIndex)
+                withFrameNanos { }
+                val layout = lazyListState.layoutInfo
+                layout.visibleItemsInfo.firstOrNull { it.index == currentListIndex }?.let { item ->
+                    val viewport = layout.viewportEndOffset - layout.viewportStartOffset
+                    lazyListState.scrollToItem(currentListIndex, -((viewport - item.size).coerceAtLeast(0) / 2))
+                }
+            }
+        } else if (!hasScrolledToCurrent && currentListIndex >= 0) {
             lazyListState.scrollToItem(currentListIndex)
             hasScrolledToCurrent = true
         }
@@ -519,7 +531,7 @@ fun QueueScreen(
             snackbarHost = {
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = Modifier.padding(bottom = navigationBarBottomPadding + 84.dp),
+                    modifier = Modifier.padding(bottom = if (embeddedVehiclePanel) 0.dp else navigationBarBottomPadding + 84.dp),
                 )
             },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -647,7 +659,7 @@ fun QueueScreen(
                     val listModifier =
                         baseListModifier.queueVerticalBlur(
                             blurHeight = 95.dp + navigationBarBottomPadding,
-                            enabled = !isTv && !hasSelection,
+                            enabled = !embeddedVehiclePanel && !isTv && !hasSelection,
                         )
 
                     DragScrollableColumn(
@@ -670,7 +682,7 @@ fun QueueScreen(
                         verticalArrangement = Arrangement.spacedBy(queueItemGap),
                         contentPadding =
                             PaddingValues(
-                                bottom = if (isTv) 8.dp else 90.dp + navigationBarBottomPadding,
+                                bottom = if (isTv || embeddedVehiclePanel) 8.dp else 90.dp + navigationBarBottomPadding,
                             ),
                     ) {
                         if (queueHeadingCount > 0) {
@@ -719,8 +731,8 @@ fun QueueScreen(
                                 val canSwipeRemove = track.canRemove && !hasSelection && canControlPlayback && !isDragging
                                 QueueTrackSwipeToDismissBox(
                                     trackKey = track.uniqueKey,
-                                    enableStartToEnd = isUnlocked && canSwipeRemove,
-                                    enableEndToStart = (isUnlocked || swipeToRemoveWhenLocked) && canSwipeRemove,
+                                    enableStartToEnd = isUnlocked && canSwipeRemove && (!embeddedVehiclePanel || Settings.shared.swipeToRemoveFromQueue),
+                                    enableEndToStart = (if (embeddedVehiclePanel) isUnlocked && Settings.shared.swipeToRemoveFromQueue else isUnlocked || swipeToRemoveWhenLocked) && canSwipeRemove,
                                     onDismiss = {
                                         if (canControlPlayback) {
                                             onEvent(QueueEvent.RemoveTrack(track.entryKey))
@@ -734,7 +746,8 @@ fun QueueScreen(
                                         currentDuration = state.currentDuration.takeIf { isActive },
                                         trackIndex = queueIndex,
                                         isSelected = isSelected,
-                                        showSelectionCheckbox = if (isTv) tvSelecting else isUnlocked,
+                                        showSelectionCheckbox = if (isTv) tvSelecting else if (embeddedVehiclePanel) hasSelection else isUnlocked,
+                                        embeddedVehiclePanel = embeddedVehiclePanel,
                                         isReorderable = showReorderHandleSpace && track.canRemove,
                                         showReorderHandleSpace = showReorderHandleSpace,
                                         isMoving = grabbed,
@@ -805,7 +818,7 @@ fun QueueScreen(
                                                     } else {
                                                         tvMovement
                                                     }
-                                            } else if (if (isTv) tvSelecting else isUnlocked) {
+                                            } else if (if (isTv) tvSelecting else if (embeddedVehiclePanel) hasSelection else isUnlocked) {
                                                 onEvent(
                                                     if (isSelected) {
                                                         QueueEvent.DeselectTrack(track.entryKey)
@@ -881,6 +894,16 @@ fun QueueScreen(
                         }
                     }
                 }
+                if (embeddedVehiclePanel && hasSelection) {
+                    QueueBottomToolbar(
+                        isShuffleOn = state.isShuffleOn,
+                        repeatMode = state.repeatMode,
+                        collapseIcon = MetrolistIcons.Rounded.KeyboardArrowDown,
+                        selectionActions = queueSelectionActions,
+                        onEvent = onEvent,
+                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 4.dp),
+                    )
+                }
             }
         }
 
@@ -914,7 +937,7 @@ fun QueueScreen(
             )
         }
 
-        if (!isTv && (hasSelection || canControlPlayback)) {
+        if (!embeddedVehiclePanel && !isTv && (hasSelection || canControlPlayback)) {
             QueueBottomToolbar(
                 isShuffleOn = state.isShuffleOn,
                 repeatMode = state.repeatMode,
@@ -1343,6 +1366,7 @@ private fun TrackItem(
     onMoveDown: (() -> Unit)? = null,
     onMoveToTop: (() -> Unit)? = null,
     onMoveToBottom: (() -> Unit)? = null,
+    embeddedVehiclePanel: Boolean = false,
 ) {
     val hapticManager = rememberMetrolistHaptics()
     val interactionSource = remember { MutableInteractionSource() }
@@ -1427,7 +1451,10 @@ private fun TrackItem(
                     indication = null,
                     onClick = onClick,
                     onLongClickLabel = stringResource(Res.string.more_options),
-                    onLongClick = { onEvent(QueueEvent.OpenTrackMenu(track.entryKey, contextMenu.offset)) },
+                    onLongClick = {
+                        if (embeddedVehiclePanel && track.canRemove) onEvent(QueueEvent.SelectTrack(track.entryKey))
+                        else onEvent(QueueEvent.OpenTrackMenu(track.entryKey, contextMenu.offset))
+                    },
                 ).semantics {
                     contentDescription = trackActionDescription
                     selected = isSelected || isMoving
@@ -1438,7 +1465,7 @@ private fun TrackItem(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AnimatedVisibility(
-                visible = showReorderHandleSpace,
+                visible = showReorderHandleSpace && !embeddedVehiclePanel,
                 enter =
                     fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
                         expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()),
@@ -1579,6 +1606,14 @@ private fun TrackItem(
                     )
                 }
             }
+            if (embeddedVehiclePanel && isReorderable && !showSelectionCheckbox) {
+                ReorderMenu(
+                    onMoveUp = onMoveUp, onMoveDown = onMoveDown,
+                    onMoveToTop = onMoveToTop, onMoveToBottom = onMoveToBottom,
+                    modifier = Modifier.size(36.dp),
+                    dragHandleModifier = dragHandleModifier,
+                )
+            }
         }
     }
 }
@@ -1671,6 +1706,8 @@ fun QueueScreen(
     nestedScrollConnection: NestedScrollConnection? = null,
     backHandlerEnabled: Boolean = true,
     handleDismissalBack: Boolean = true,
+    embeddedVehiclePanel: Boolean = false,
+    centerCurrentInVehicle: Boolean = true,
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var selectedEntryKeys by session::selectedEntryKeys
@@ -1959,6 +1996,8 @@ fun QueueScreen(
         handleDismissalBack = handleDismissalBack,
         reorderEnabled = !awaitingReorder,
         snackbarHostState = snackbarHostState,
+        embeddedVehiclePanel = embeddedVehiclePanel,
+        centerCurrentInVehicle = centerCurrentInVehicle,
     )
 
     val menuEntryKey = trackMenuEntryKey
