@@ -18,7 +18,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.Metadata
 import androidx.media3.extractor.metadata.icy.IcyInfo
 import com.metrolist.music.radio.WebRadioNowPlayingResolver
-import com.metrolist.music.radio.WebRadioTrack
 import com.metrolist.music.recognition.Dudu7StreamRecognition
 import com.metrolist.shared.model.SongItem
 import androidx.media3.exoplayer.ExoPlayer
@@ -108,6 +107,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
     private val sourcePrefs = dependencies.context.getSharedPreferences("dudu7_source_playback", android.content.Context.MODE_PRIVATE)
 
     private var recognitionJob: Job? = null
+    private var trackEpoch = 0L
     private val trackResolver = WebRadioNowPlayingResolver(dependencies.scope) { track ->
         val old = _state.value
         _state.value = old.copy(track = track.title.takeIf { it.isNotBlank() }, artist = track.artist,
@@ -116,6 +116,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
     }
 
     private fun clearTrack() {
+        trackEpoch++
         recognitionJob?.cancel()
         recognitionJob = null
         trackResolver.clear()
@@ -124,8 +125,9 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
 
     private fun acceptTitle(raw: String) {
         val station = lastWebStation ?: return
-        if (!_active.value || fmOwned || raw.isBlank() || raw == station.name) return
+        if (!_active.value || fmOwned) return
         if (trackResolver.accept(station, raw)) {
+            trackEpoch++
             recognitionJob?.cancel()
             recognitionJob = null
             _state.value = _state.value.copy(recognizing = false)
@@ -137,39 +139,46 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
         val station = lastWebStation ?: return
         val uri = player.currentMediaItem?.localConfiguration?.uri?.toString() ?: return
         if (!_active.value || fmOwned || recognitionJob?.isActive == true || !isPreviewWebRadioUrl(uri)) return
+        val epoch = ++trackEpoch
         recognitionJob = dependencies.scope.launch {
             _state.value = _state.value.copy(recognizing = true, error = null)
             try {
                 val result = Dudu7StreamRecognition.recognize(dependencies.context, uri)
-                if (_active.value && !fmOwned && lastWebStation?.uuid == station.uuid) trackResolver.recognize(result)
+                if (epoch == trackEpoch && _active.value && !fmOwned && lastWebStation?.uuid == station.uuid) trackResolver.recognize(result)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 Timber.w(e, "WebRadio fingerprint failed")
-                if (_active.value && !fmOwned && lastWebStation?.uuid == station.uuid) {
+                if (epoch == trackEpoch && _active.value && !fmOwned && lastWebStation?.uuid == station.uuid) {
                     android.widget.Toast.makeText(dependencies.context, "Musik konnte nicht erkannt werden", android.widget.Toast.LENGTH_SHORT).show()
                 }
             } finally {
-                _state.value = _state.value.copy(recognizing = false)
+                if (epoch == trackEpoch) _state.value = _state.value.copy(recognizing = false)
             }
+        }
+    }
+
+    private fun synchronizeStation(player: Player) {
+        val station = orderedStations.getOrNull(player.currentMediaItemIndex) ?: return
+        if (station.uuid != _state.value.stationId) {
+            clearTrack()
+            lastWebStation = station
+            sourcePrefs.edit().putString("last_webradio_media_id", station.mediaId).apply()
+            _state.value = Dudu7WebRadioState(station.uuid, station.name, artwork = station.favicon, stationLogo = station.favicon)
         }
     }
 
     private val listener = object : Player.Listener {
         override fun onMetadata(metadata: Metadata) {
             if (!_active.value || fmOwned) return
+            radioPlayer?.let(::synchronizeStation)
             for (i in 0 until metadata.length()) {
                 (metadata.get(i) as? IcyInfo)?.title?.let(::acceptTitle)
             }
         }
         override fun onEvents(player: Player, events: Player.Events) {
             if (!_active.value || fmOwned || player !== radioPlayer) return
+            synchronizeStation(player)
             val station = orderedStations.getOrNull(player.currentMediaItemIndex)
-            if (station != null && station.uuid != _state.value.stationId) {
-                clearTrack()
-                lastWebStation = station
-                sourcePrefs.edit().putString("last_webradio_media_id", station.mediaId).apply()
-                _state.value = Dudu7WebRadioState(station.uuid, station.name, artwork = station.favicon, stationLogo = station.favicon)
-            }
             _state.value = _state.value.copy(
                 playing = player.isPlaying,
                 loading = player.playbackState == Player.STATE_BUFFERING,
@@ -192,7 +201,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
     fun activateWebRadio(favourites: List<RadioStation>) {
         val eligible = favourites.filter { isPreviewWebRadioUrl(it.streamUrl) }
         val lastId = sourcePrefs.getString("last_webradio_media_id", null)
-        val station = lastWebStation?.takeIf { isPreviewWebRadioUrl(it.streamUrl) }
+        val station = eligible.firstOrNull { it.uuid == lastWebStation?.uuid }
             ?: eligible.firstOrNull { it.mediaId == lastId }
             ?: eligible.firstOrNull()
         if (station != null) play(station, favourites) else stop()
@@ -350,7 +359,6 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
     }
 
     private fun stopWeb() {
-        clearTrack()
         radioPlayer?.pause()
         radioPlayer?.stop()
         if (_active.value && !fmOwned) {
@@ -360,6 +368,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
         }
         radioPlayer?.clearMediaItems()
         orderedStations = emptyList()
+        clearTrack()
     }
 
     private fun stopFm() {

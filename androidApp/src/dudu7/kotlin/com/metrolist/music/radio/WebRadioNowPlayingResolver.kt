@@ -36,7 +36,14 @@ internal fun radioStrongMatch(expectedArtist: String, expectedTitle: String, act
 }
 
 /** Owned by the radio host; all calls are on the player's application thread. */
-internal class WebRadioNowPlayingResolver(private val scope: CoroutineScope, private val publish: (WebRadioTrack) -> Unit) {
+internal class WebRadioNowPlayingResolver(
+    private val scope: CoroutineScope,
+    private val search: suspend (String) -> List<SongItem> = { query ->
+        GlobalYouTubeRepository.instance.searchFiltered(query, SearchFilter.SONG, recordSearchHistory = false)
+            .items.filterIsInstance<SongItem>()
+    },
+    private val publish: (WebRadioTrack) -> Unit,
+) {
     private var generation = 0L
     private var key: String? = null
     private var lookup: Job? = null
@@ -83,8 +90,7 @@ internal class WebRadioNowPlayingResolver(private val scope: CoroutineScope, pri
         cache[cacheKey]?.let { apply(it); return }
         lookup = scope.launch {
             val song = try {
-                GlobalYouTubeRepository.instance.searchFiltered("$artist - ${track.title}", SearchFilter.SONG, recordSearchHistory = false)
-                    .items.filterIsInstance<SongItem>().firstOrNull {
+                search("$artist - ${track.title}").firstOrNull {
                         radioStrongMatch(artist, track.title, it.artists.joinToString(" ") { a -> a.name }, it.title)
                     }
             } catch (e: CancellationException) { throw e }

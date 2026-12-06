@@ -376,7 +376,7 @@ internal fun Dudu7VehicleScaffold(
                     isEnded = !isRadio && playbackState == PlayerConnection.PlaybackState.ENDED, isGuest = guest, isMuted = if (guest) volume <= 0f else fm?.isMuted == true, isWebRadio = isRadio,
                     canSkipPrevious = !guest && (isRadio || song != null), canSkipNext = !guest && (isRadio || ui.canSkipNext),
                     sliderValue = seek ?: position, duration = duration, canSeek = !guest && !isRadio && duration > 0 && song?.isLive != true,
-                    isFavorite = if (isRadio) radio.resolvedSong?.id in likedIds else ui.isLiked, likeEnabled = if (isRadio) radio.resolvedSong != null else song != null,
+                    isFavorite = if (isRadio) radio.resolvedSong?.id?.let { it in likedIds } == true else ui.isLiked, likeEnabled = if (isRadio) radio.resolvedSong != null else song != null,
                     showRecognition = isRadio && radio.resolvedSong == null,
                     recognitionInProgress = radio.recognizing, shuffleModeEnabled = !isRadio && ui.isShuffleOn, repeatMode = if (isRadio) 0 else ui.repeatMode,
                     textColor = textColor, playButtonContainerColor = textColor,
@@ -404,7 +404,7 @@ internal fun Dudu7VehicleScaffold(
                     onArtistClick = {
                         val artist = if (isRadio) radio.resolvedSong?.artists?.firstOrNull() else song?.artists?.firstOrNull()
                         val id = artist?.id
-                        val name = artist?.name ?: radio.artist
+                        val name = artist?.name ?: if (isRadio) radio.artist else null
                         if (!isRadio || radio.hasTrackMetadata) {
                             if (!id.isNullOrBlank()) { selected = "LIBRARY"; onArtist(id) }
                             else if (!name.isNullOrBlank()) { selected = "SEARCH"; onSearch(name) }
