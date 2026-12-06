@@ -1,0 +1,243 @@
+name: KMP migration 215 - isolated import and preview gate
+on:
+  push:
+    branches: [feature/kmp-migration-215]
+    paths: ['.github/workflows/kmp-migration-215.yml', 'androidApp/**', 'shared/**', 'tools/verify_dudu7_candidate.py', 'tools/test_verify_dudu7_candidate.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: kmp-migration-215
+  cancel-in-progress: false
+jobs:
+  import:
+    if: github.ref == 'refs/heads/feature/kmp-migration-215'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.import.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          submodules: false
+      - name: Test release-verification helper (no signing or publication)
+        run: python3 tools/test_verify_dudu7_candidate.py
+      - name: Import pinned upstream history and port isolated FM policies
+        id: import
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream=411fe605776ef01889297f6ee71e9d78ec2620c0
+          legacy=e1d64136c9321bb5202fc36674dcbbc406784b33
+          branch=feature/kmp-migration-215
+          bootstrap=$(git rev-parse HEAD)
+          if git merge-base --is-ancestor "$upstream" HEAD 2>/dev/null; then
+            echo "commit=$bootstrap" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags https://github.com/MetrolistGroup/Metrolist.git refs/tags/v14.1.0
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$upstream"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -c submodule.recurse=false read-tree --reset -u "$upstream"
+          # Do not activate upstream publication workflows in this fork.
+          # Keep the existing workflow directory identical to the bootstrap commit.
+          git rm -rf .github/workflows
+          git checkout "$bootstrap" -- .github/workflows tools/bootstrap_kmp_215.py
+          python3 tools/bootstrap_kmp_215.py "$legacy"
+          git add androidApp/build.gradle.kts androidApp/src/dudu7 androidApp/src/dudu7Test
+          git diff --cached --check "$upstream" -- androidApp
+          git diff --cached --quiet "$upstream" -- shared
+          git diff --cached --quiet "$bootstrap" -- .github/workflows
+          tree=$(git write-tree)
+          commit=$(printf '%s\n' 'feat(kmp): import MetroList v14.1.0 and isolate Dudu7 Android preview (#215)' | git commit-tree "$tree" -p "$bootstrap" -p "$upstream")
+          git push origin "$commit:refs/heads/$branch"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "Imported KMP commit $commit; upstream parent $upstream" >> "$GITHUB_STEP_SUMMARY"
+  build:
+    needs: import
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: original
+            repository: MetrolistGroup/Metrolist
+            ref: 411fe605776ef01889297f6ee71e9d78ec2620c0
+            package: com.metrolist.music.debug
+          - variant: standard-fork
+            repository: ${{ github.repository }}
+            ref: ${{ needs.import.outputs.commit }}
+            package: com.metrolist.music.debug
+          - variant: dudu7-device-test
+            repository: ${{ github.repository }}
+            ref: ${{ needs.import.outputs.commit }}
+            package: com.metrolist.music.dudu7.debug
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+          fetch-depth: ${{ matrix.variant == 'dudu7-device-test' && '0' || '1' }}
+          submodules: recursive
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4, original KMP CI
+        with:
+          packages: platform-tools
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare existing Dudu7 debug signing identity (test artifact only)
+        if: matrix.variant == 'dudu7-device-test'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          # Reuse the same legacy persistent debug signer used for 13.7.83.
+          # The file is never committed, logged, or uploaded.
+          keyfile="$RUNNER_TEMP/dudu7-legacy-test.keystore"
+          git show e1d64136c9321bb5202fc36674dcbbc406784b33:app/persistent-debug.keystore > "$keyfile"
+          cert=$(keytool -exportcert -keystore "$keyfile" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          test "$cert" = '138bf5c8338174eb09a847b7a1e60462b6ca1a108b04d512cc79fcfc150a06ee'
+          {
+            echo "KEYSTORE_PATH=$keyfile"
+            echo "KEYSTORE_PASSWORD=android"
+            echo "KEY_ALIAS=androiddebugkey"
+            echo "KEY_PASSWORD=android"
+            echo "DUDU7_VERSION_CODE=$((1410000 + GITHUB_RUN_NUMBER))"
+          } >> "$GITHUB_ENV"
+      - name: Build and unit-test Android variant
+        env:
+          VARIANT: ${{ matrix.variant }}
+          SENTRY_IGNORE_ERRORS: 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          args=()
+          if [[ "$VARIANT" == "dudu7-device-test" ]]; then args+=(-Pdudu7Candidate=true "-Pdudu7VersionCode=$DUDU7_VERSION_CODE"); fi
+          # Retry infrastructure failures only, at both assembly and test stages.
+          # The pinned Foojay plugin resolved on the previous successful CI; its
+          # intermittent repository-resolution failure is eligible for retry.
+          run_gradle() {
+            local task="$1" log="$2" attempt
+            for attempt in 1 2 3; do
+              if ./gradlew "$task" --no-daemon --no-configuration-cache --stacktrace "${args[@]}" 2>&1 | tee "$log"; then
+                return 0
+              fi
+              if grep -Eq '(^|[[:space:]])e: file:|Compilation error|[0-9]+ tests completed, [1-9][0-9]* failed|AssertionError' "$log"; then
+                return 1
+              fi
+              if ! grep -Eq 'status code (429|502|503|504)|Read timed out|Connection reset|Plugin \\[id: .org.gradle.toolchains.foojay-resolver-convention., version: .1.0.0.\\] was not found' "$log" || [[ "$attempt" == 3 ]]; then
+                return 1
+              fi
+              sleep $((attempt * 30))
+            done
+            return 1
+          }
+          run_gradle :androidApp:assembleDebug /tmp/dudu7-assemble.log
+          run_gradle :androidApp:testDebugUnitTest /tmp/dudu7-tests.log
+      - name: Validate APK metadata, signature and checksum (not a release)
+        env:
+          EXPECTED_PACKAGE: ${{ matrix.package }}
+          VARIANT: ${{ matrix.variant }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk=$(find androidApp/build/outputs/apk/debug -name '*.apk' -type f | head -n 1)
+          test -n "$apk"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          "$tools/aapt" dump badging "$apk" > dist/badging.txt
+          grep -F "package: name='$EXPECTED_PACKAGE'" dist/badging.txt
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > dist/signature.txt
+          cat dist/signature.txt
+          cp "$apk" "dist/metrolist-$VARIANT.apk"
+          if [[ "$VARIANT" == "dudu7-device-test" ]]; then
+            python3 tools/verify_dudu7_candidate.py "dist/metrolist-$VARIANT.apk" --build-tools "$tools" --minimum-version-code 1370092 --output dist
+          fi
+          (cd dist && sha256sum ./*.apk | tee SHA256SUMS)
+          unzip -Z1 "$apk" > dist/apk-entries.txt
+          grep -q '^lib/arm64-v8a/' dist/apk-entries.txt
+          grep -q '^lib/armeabi-v7a/' dist/apk-entries.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: kmp-215-${{ matrix.variant }}-unreleased
+          path: |
+            dist/
+            androidApp/build/test-results/testDebugUnitTest/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove temporary legacy signing material
+        if: always() && matrix.variant == 'dudu7-device-test'
+        run: rm -f "$RUNNER_TEMP/dudu7-legacy-test.keystore"
+  publish-requested-device-test:
+    needs: [import, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/kmp-migration-215' && contains(github.event.head_commit.message, '[dudu7-updater-test-240-241]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.import.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: platform-tools
+      - uses: actions/download-artifact@v6
+        with:
+          name: kmp-215-dudu7-device-test-unreleased
+          path: candidate
+      - name: Publish explicitly requested signed test candidate to existing updater
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ needs.import.outputs.commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$CANDIDATE_SHA"
+          run="$GITHUB_RUN_ID"
+          test "$sha" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feature/kmp-migration-215" --jq .object.sha)" = "$sha"
+          mapfile -t apks < <(find candidate -type f -name metrolist-dudu7-device-test.apk)
+          test "${#apks[@]}" -eq 1
+          apk="${apks[0]}"
+          original_manifest="$(dirname "$apk")/dudu7-update.json"
+          test -s "$original_manifest"
+          # The previous device test was versionCode 1410027. Also enforce monotonicity
+          # against the currently published updater release, using the same API contract.
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" > /tmp/releases.json
+          previous=$(jq -r '[.[] | select(.draft == false and (.tag_name | startswith("dudu7-v")) and any(.assets[]; .name == "dudu7-update.json"))][0].tag_name // empty' /tmp/releases.json)
+          minimum=1410033
+          if [[ -n "$previous" ]]; then
+            gh release download "$previous" -R "$GITHUB_REPOSITORY" -p dudu7-update.json -O /tmp/previous.json
+            published=$(jq -er '.versionCode | select(type == "number")' /tmp/previous.json)
+            if (( published > minimum )); then minimum="$published"; fi
+          fi
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          python3 tools/verify_dudu7_candidate.py "$apk" --build-tools "$tools" --minimum-version-code "$minimum" --output verified
+          diff -u <(jq -S . "$original_manifest") <(jq -S . verified/dudu7-update.json)
+          version=$(jq -r .versionName verified/dudu7-update.json)
+          code=$(jq -r .versionCode verified/dudu7-update.json)
+          tag="dudu7-v$version-$code"
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; inspect it rather than overwriting."
+            exit 1
+          fi
+          printf '%s\n' 'Gerätetest-Prerelease, ausdrücklich zur Bereitstellung im integrierten dudu7-Updater angefordert. Alle CI-Builds und Unit-Tests erfolgreich; tatsächlicher Gerätetest der neuen Änderungen (Queue-Pills und Frosted Glass) steht aus. Vor Upgrade Backup empfohlen. Main bleibt unverändert.' > /tmp/release-notes.md
+          printf '\n\nSource: %s\nCI run: %s\nIssues: #240 #241\n' "$sha" "$run" >> /tmp/release-notes.md
+          # Draft until all verified files are uploaded. Existing updater skips drafts.
+          gh release create "$tag" "$apk" verified/dudu7-update.json "verified/$(basename "$apk").sha256" -R "$GITHUB_REPOSITORY" --target "$sha" --draft --prerelease --title "MetroList dudu7 $version ($code)" --notes-file /tmp/release-notes.md
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,assets | jq -e '.isDraft and ([.assets[].name] | sort) == ["dudu7-update.json","metrolist-dudu7-device-test.apk","metrolist-dudu7-device-test.apk.sha256"]' >/dev/null
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feature/kmp-migration-215" --jq .object.sha)" = "$sha"
+          gh release edit "$tag" -R "$GITHUB_REPOSITORY" --draft=false
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,url,assets

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dudu7 radio stations can use arbitrary HTTP hosts. Android's cleartext policy is app-wide.
+     Keep upstream's system CA trust and do not change the standard variant's config. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
