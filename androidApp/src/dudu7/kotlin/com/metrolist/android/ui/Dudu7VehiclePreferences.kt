@@ -105,7 +105,16 @@ internal object Dudu7VehicleSettings {
     } }
 }
 
-internal enum class Dudu7RadioViewType { LIST, GRID }
+internal enum class Dudu7RadioViewType {
+    LIST,
+    GRID;
+
+    fun toggle(): Dudu7RadioViewType =
+        when (this) {
+            LIST -> GRID
+            GRID -> LIST
+        }
+}
 
 @Composable
 internal fun rememberDudu7RadioViewType(key: String, default: Dudu7RadioViewType): MutableState<Dudu7RadioViewType> {
