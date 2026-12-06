@@ -806,6 +806,7 @@ fun MetrolistApp(
 
         var searchResultsVisible by rememberSaveable { mutableStateOf(false) }
         val isAndroidTv = remember(context) { context.isAndroidTv() }
+        val dudu7VehicleMode = rememberDudu7VehicleMode(isAndroidTv)
         val isAutomotive = remember(context) { context.isAndroidAutomotive() }
         val adaptiveFormFactor =
             when {
@@ -831,7 +832,7 @@ fun MetrolistApp(
         val statusBarHeight = WindowInsets.statusBars.getTop(LocalDensity.current)
         val hasDesktopCaption = shouldUseDesktopCaption(Build.VERSION.SDK_INT, captionHeight, useDesktopLayout, statusBarHeight)
         val shouldShowNavigationBar =
-            (useDesktopUi || currentRoute in topLevelRoutes) &&
+            !dudu7VehicleMode.value && (useDesktopUi || currentRoute in topLevelRoutes) &&
                 !(currentRoute == Screen.Search && searchResultsVisible)
         val usesDirectionalNavigation = isAndroidTv || isAutomotive
         val navigationSuiteType = adaptiveLayout.navigationSuiteType
@@ -842,7 +843,7 @@ fun MetrolistApp(
                 navigationSuiteType.isNavigationBar
         val isImeVisible = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
         val shouldHideMiniPlayerForIme = adaptiveLayout.heightBreakpoint == AdaptiveHeightBreakpoint.COMPACT && isImeVisible
-        val shouldShowMiniPlayer = hasMedia
+        val shouldShowMiniPlayer = hasMedia && !dudu7VehicleMode.value
         val immersiveContent = remember { mutableStateOf(false) }
         val shouldRenderMiniPlayer = shouldShowMiniPlayer && !shouldHideMiniPlayerForIme
 
@@ -1374,7 +1375,11 @@ fun MetrolistApp(
                         }
                     }
 
-                    LaunchedEffect(currentSong?.id) {
+                    LaunchedEffect(currentSong?.id, dudu7VehicleMode.value) {
+                        if (dudu7VehicleMode.value) {
+                            playerBottomSheetState.dismiss()
+                            return@LaunchedEffect
+                        }
                         when {
                             !hasMedia -> {
                                 playerBottomSheetState.dismiss()
@@ -1415,6 +1420,37 @@ fun MetrolistApp(
                         }
                     }
 
+                    Dudu7VehicleScaffold(
+                        mode = dudu7VehicleMode,
+                        connection = playerConnection,
+                        viewModel = playerViewModel,
+                        routeKey = currentRoute,
+                        routeTab = when (currentRoute) {
+                            Screen.Home -> "HOME"
+                            Screen.Library -> "LIBRARY"
+                            Screen.Search -> "SEARCH"
+                            Screen.History -> "HISTORY"
+                            else -> "HOME"
+                        },
+                        onNavigate = { tab ->
+                            when (tab) {
+                                "HOME" -> navigator.navigateToRoot(Screen.Home)
+                                "LIBRARY" -> navigator.navigateToRoot(Screen.Library)
+                                "SEARCH" -> navigator.navigateToRoot(Screen.Search)
+                                "HISTORY" -> navigator.navigate(Screen.History)
+                                "SETTINGS" -> navigator.navigate(Screen.Settings)
+                                "RECOGNITION" -> navigator.navigate(Screen.Recognition)
+                            }
+                        },
+                        onSearch = { query ->
+                            pendingSearchQuery = query
+                            navigator.navigateToRoot(Screen.Search)
+                        },
+                        onAlbum = { navigator.navigate(Screen.Album(it)) },
+                        onArtist = { navigator.navigate(Screen.Artist(it)) },
+                        onListenTogether = { navigator.navigate(Screen.ListenTogether) },
+                        onLyricsVisible = { lyricsVisible = it },
+                    ) {
                     Box(Modifier.fillMaxSize()) {
                         val playerHandlesBack by remember(playerBottomSheetState) {
                             derivedStateOf { playerBottomSheetState.progress > 0.2f && !playerBottomSheetState.isDismissed }
@@ -1561,21 +1597,7 @@ fun MetrolistApp(
                                                         emptyList()
                                                     }
                                                 val topBarActions: @Composable RowScope.() -> Unit = {
-                                                    Dudu7RadioEntry(
-                                                        playerConnection,
-                                                        onNavigate = { tab ->
-                                                            when (tab) {
-                                                                "HOME" -> navigator.navigateToRoot(Screen.Home)
-                                                                "LIBRARY" -> navigator.navigateToRoot(Screen.Library)
-                                                                "SEARCH" -> navigator.navigateToRoot(Screen.Search)
-                                                                "HISTORY" -> navigator.navigate(Screen.History)
-                                                            }
-                                                        },
-                                                        onSearch = { query ->
-                                                            pendingSearchQuery = query
-                                                            navigator.navigateToRoot(Screen.Search)
-                                                        },
-                                                    )
+                                                    Dudu7VehicleModeButton(dudu7VehicleMode)
                                                     Dudu7UpdateEntry()
                                                     if (navigationState.topLevelRoute in setOf(Screen.Home, Screen.Library) &&
                                                         Screen.History !in railScreens
@@ -1873,7 +1895,7 @@ fun MetrolistApp(
                             }
                         }
 
-                        BottomSheet(
+                        if (!dudu7VehicleMode.value) BottomSheet(
                             state = playerBottomSheetState,
                             modifier =
                                 Modifier
@@ -2013,6 +2035,7 @@ fun MetrolistApp(
                         }
                     }
 
+                    }
                     SnackbarHost(
                         hostState = snackbarHostState,
                         modifier =

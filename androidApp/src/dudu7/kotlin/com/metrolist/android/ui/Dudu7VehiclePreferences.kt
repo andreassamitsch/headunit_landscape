@@ -1,0 +1,100 @@
+package com.metrolist.android.ui
+
+import android.content.Context
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import java.io.File
+
+internal data class Dudu7VehiclePreferences(
+    val alwaysStart: Boolean = true,
+    val startLyrics: Boolean = false,
+    val paneWeight: Float = 0.5f,
+    val frosted: Boolean = false,
+    val glass: Int = 55,
+    val blur: Int = 12,
+    val texture: Boolean = false,
+    val textureStrength: Int = 35,
+    val backgroundBlur: Int = 120,
+    val backgroundScrim: Int = 35,
+    val autoCenter: Boolean = true,
+    val swipeRemove: Boolean = true,
+    val keepScreenOn: Boolean = true,
+)
+
+internal object Dudu7VehicleSettings {
+    private const val NAME = "dudu7_vehicle_ui"
+    fun read(context: Context): Dudu7VehiclePreferences {
+        val p = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        return Dudu7VehiclePreferences(
+            p.getBoolean("dudu7AlwaysStartPlayer", true),
+            p.getBoolean("dudu7StartWithLyrics", false),
+            p.getFloat("dudu7PlayerPaneWeight", 0.5f).coerceIn(0.35f, 0.65f),
+            p.getBoolean("dudu7FrostedIce", false),
+            p.getInt("dudu7FrostedGlassStrength", 55).coerceIn(0, 100),
+            p.getInt("dudu7FrostedBlurStrength", 12).coerceIn(0, 24),
+            p.getBoolean("dudu7FrostTextureEnabled", false),
+            p.getInt("dudu7FrostTextureStrength", 35).coerceIn(0, 100),
+            p.getInt("dudu7BackgroundBlurStrength", 120).coerceIn(0, 160),
+            p.getInt("dudu7BackgroundBottomScrimStrength", 35).coerceIn(0, 100),
+            p.getBoolean("dudu7AutoCenterQueue", true),
+            p.getBoolean("dudu7SwipeToRemoveQueue", true),
+            p.getBoolean("keepScreenOn", true),
+        )
+    }
+
+    fun write(context: Context, v: Dudu7VehiclePreferences) {
+        context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean("dudu7AlwaysStartPlayer", v.alwaysStart)
+            .putBoolean("dudu7StartWithLyrics", v.startLyrics)
+            .putFloat("dudu7PlayerPaneWeight", v.paneWeight)
+            .putBoolean("dudu7FrostedIce", v.frosted)
+            .putInt("dudu7FrostedGlassStrength", v.glass)
+            .putInt("dudu7FrostedBlurStrength", v.blur)
+            .putBoolean("dudu7FrostTextureEnabled", v.texture)
+            .putInt("dudu7FrostTextureStrength", v.textureStrength)
+            .putInt("dudu7BackgroundBlurStrength", v.backgroundBlur)
+            .putInt("dudu7BackgroundBottomScrimStrength", v.backgroundScrim)
+            .putBoolean("dudu7AutoCenterQueue", v.autoCenter)
+            .putBoolean("dudu7SwipeToRemoveQueue", v.swipeRemove)
+            .putBoolean("keepScreenOn", v.keepScreenOn)
+            .apply()
+    }
+
+    suspend fun migrate(context: Context): Dudu7VehiclePreferences = withContext(Dispatchers.IO) {
+        val prefs = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean("legacyImported", false)) return@withContext read(context)
+        val original = File(context.filesDir, "datastore/settings.preferences_pb")
+        if (original.isFile) {
+            // Read only a private snapshot; do not open a second DataStore on the live KMP file.
+            val dir = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "dudu7-ui-").toFile()
+            val copy = File(dir, "snapshot.preferences_pb")
+            val job = SupervisorJob()
+            try {
+                original.copyTo(copy)
+                val data = PreferenceDataStoreFactory.create(scope = CoroutineScope(job + Dispatchers.IO), produceFile = { copy }).data.first()
+                val keys = setOf("dudu7AlwaysStartPlayer", "dudu7StartWithLyrics", "dudu7PlayerPaneWeight", "dudu7FrostedIce",
+                    "dudu7FrostedGlassStrength", "dudu7FrostedBlurStrength", "dudu7FrostTextureEnabled", "dudu7FrostTextureStrength",
+                    "dudu7BackgroundBlurStrength", "dudu7BackgroundBottomScrimStrength", "dudu7AutoCenterQueue",
+                    "dudu7SwipeToRemoveQueue", "keepScreenOn")
+                val edit = prefs.edit()
+                data.asMap().forEach { (key, value) ->
+                    if (key.name in keys && !prefs.contains(key.name)) when (value) {
+                        is Boolean -> edit.putBoolean(key.name, value)
+                        is Int -> edit.putInt(key.name, value)
+                        is Float -> edit.putFloat(key.name, value)
+                    }
+                }
+                check(edit.commit())
+            } finally {
+                job.cancelAndJoin()
+                dir.deleteRecursively()
+            }
+        }
+        check(prefs.edit().putBoolean("legacyImported", true).commit())
+        read(context)
+    }
+}

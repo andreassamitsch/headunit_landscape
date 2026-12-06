@@ -366,6 +366,7 @@ android {
             getByName("main") {
                 java.directories += "src/dudu7/java"
                 kotlin.directories += "src/dudu7/kotlin"
+                res.directories += "src/dudu7/res"
             }
             getByName("test").kotlin.directories += "src/dudu7Test/kotlin"
             getByName("debug").manifest.srcFile("src/dudu7/AndroidManifest.xml")
@@ -475,7 +476,10 @@ configurations
 
 dependencies {
     implementation(project(":shared"))
-    if (dudu7Variant) implementation("org.jsoup:jsoup:1.22.2")
+    if (dudu7Variant) {
+        implementation("org.jsoup:jsoup:1.22.2")
+        implementation("dev.chrisbanes.haze:haze:1.7.2")
+    }
 
     implementation(libs.activity)
     implementation(libs.androidx.exifinterface)

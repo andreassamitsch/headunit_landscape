@@ -59,18 +59,10 @@ import com.metrolist.music.radio.RadioStation
 import com.metrolist.music.radio.RadioStationStore
 import kotlinx.coroutines.launch
 
-/** Explicit opt-in preview entry; no hardware radio is initialized by showing the dialog. */
+/** Existing FM/WebRadio controls, now hosted in the permanent right pane. */
 @Composable
-internal fun Dudu7RadioEntry(playerConnection: PlayerConnection, onNavigate: (String) -> Unit, onSearch: (String) -> Unit) {
+internal fun Dudu7RadioPane(selectedTab: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    if (context.isAndroidTv()) return
-    var open by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = {
-        playerConnection.ensureConnected()
-        open = true
-    }) { Text("Player") }
-    if (!open) return
-
     val scope = rememberCoroutineScope()
     val host by Dudu7RadioRegistry.host.collectAsState()
     val current = host
@@ -79,78 +71,14 @@ internal fun Dudu7RadioEntry(playerConnection: PlayerConnection, onNavigate: (St
     val fm = current?.fmState?.collectAsState()?.value
     val store = remember(context) { RadioStationStore.get(context) }
     val favourites by store.stations.collectAsState()
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<List<RadioStation>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
-    val panePrefs = remember(context) { context.getSharedPreferences("dudu7_vehicle_pane", android.content.Context.MODE_PRIVATE) }
-    var selectedTab by rememberSaveable {
-        mutableStateOf(when (panePrefs.getString("last_main_tab_route", null)) {
-            "vehicle_physical_radio" -> "PHYSICAL_RADIO"
-            "vehicle_webradio" -> "WEBRADIO"
-            else -> "QUEUE"
-        })
-    }
-    val tabOrder = remember(context) {
-        VehicleTabOrderStore.read(context, VehicleTabOrderStore.defaultOrder)
-    }
-    val voiceSearch = rememberVehicleVoiceSearch(
-        onSearch = { text -> open = false; onSearch(text) },
-        fallback = { open = false; onNavigate("SEARCH") },
-    )
-    val showRadio = selectedTab == "WEBRADIO" || selectedTab == "PHYSICAL_RADIO"
-    LaunchedEffect(selectedTab) {
-        val route = when (selectedTab) {
-            "PHYSICAL_RADIO" -> "vehicle_physical_radio"
-            "WEBRADIO" -> "vehicle_webradio"
-            else -> "vehicle_queue"
-        }
-        panePrefs.edit().putString("last_main_tab_route", route).apply()
-    }
     var searchError by remember { mutableStateOf<String?>(null) }
     val requestLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         com.metrolist.music.radio.fyt.FytPhysicalRadio.onLocationPermissionChanged()
     }
-
-    Dialog(
-        onDismissRequest = { open = false },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(modifier = Modifier.fillMaxSize().padding(12.dp), shape = MaterialTheme.shapes.large) {
-            Column(Modifier.fillMaxSize().padding(12.dp)) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                    tabOrder.filter { it != "PHYSICAL_RADIO" || context.isDudu7FytDevice() }.forEach { tab ->
-                        val label = when (tab) {
-                            "HOME" -> "Home"
-                            "QUEUE" -> "Warteschlange"
-                            "LIBRARY" -> "Bibliothek"
-                            "WEBRADIO" -> "WebRadio"
-                            "PHYSICAL_RADIO" -> "FM"
-                            "SEARCH" -> "Suche"
-                            "HISTORY" -> "Hörverlauf"
-                            else -> tab
-                        }
-                        TextButton(onClick = {
-                            when (tab) {
-                                "QUEUE" -> { current?.activateMusic(playerConnection::play); selectedTab = tab }
-                                "WEBRADIO" -> { selectedTab = tab; current?.activateWebRadio(favourites) }
-                                "PHYSICAL_RADIO" -> { selectedTab = tab; current?.startFm() }
-                                else -> { open = false; onNavigate(tab) }
-                            }
-                        }) { Text(label, color = if (selectedTab == tab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
-                    }
-                    TextButton(onClick = voiceSearch) { Text("Sprache") }
-                    TextButton(onClick = { open = false }) { Text("Schließen") }
-                }
-                HorizontalDivider()
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val landscape = maxWidth > maxHeight
-                    val musicPane: @Composable (Modifier) -> Unit = { modifier ->
-                        Dudu7MusicPane(playerConnection, radio, fmSelected, fm, current, modifier)
-                    }
-                    val rightPane: @Composable (Modifier) -> Unit = { modifier ->
-                        if (!showRadio) {
-                            Dudu7MusicQueue(playerConnection, modifier)
-                        } else LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (current == null) Text("Wiedergabedienst wird verbunden …")
@@ -253,22 +181,6 @@ internal fun Dudu7RadioEntry(playerConnection: PlayerConnection, onNavigate: (St
                             onSave = { if (saved) store.remove(station.uuid) else store.addOrUpdate(station) })
                     }
                 }
-                        }
-                        }
-                    }
-                    if (landscape) {
-                        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            musicPane(Modifier.weight(1f).fillMaxHeight())
-                            rightPane(Modifier.weight(1f).fillMaxHeight())
-                        }
-                    } else {
-                        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            musicPane(Modifier.weight(0.45f).fillMaxWidth())
-                            rightPane(Modifier.weight(0.55f).fillMaxWidth())
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -285,85 +197,3 @@ private fun RadioPreviewStationRow(station: RadioStation, connected: Boolean, sa
     }
 }
 
-@Composable
-private fun Dudu7MusicPane(
-    connection: PlayerConnection,
-    radio: Dudu7WebRadioState,
-    fmSelected: Boolean,
-    fm: com.metrolist.music.radio.fyt.FytPhysicalRadio.State?,
-    host: com.metrolist.android.playback.Dudu7WebRadioHost?,
-    modifier: Modifier,
-) {
-    val song by connection.currentSong.collectAsState()
-    val musicPlaying by connection.isPlaying.collectAsState()
-    val position by connection.currentPosition.collectAsState()
-    val duration by connection.duration.collectAsState()
-    val radioActive = fmSelected || radio.stationId != null
-    val playing = if (fmSelected) fm?.isActive == true && !fm.isMuted else if (radioActive) radio.playing else musicPlaying
-    val title = if (fmSelected) fm?.displayStation ?: "FM" else if (radioActive) radio.stationName ?: "WebRadio" else song?.title ?: "Keine Wiedergabe"
-    val subtitle = if (fmSelected) fm?.rt.orEmpty() else if (radioActive) radio.track ?: "WebRadio · Live" else song?.artists?.joinToString(", ") { it.name }.orEmpty()
-    val fmNowPlaying by FmNowPlayingResolver.state.collectAsState()
-    val context = LocalContext.current
-    var fmArtwork by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(fmSelected, fm?.displayStation, fm?.frequency, fm?.pi, fm?.ecc) {
-        fmArtwork = null
-        if (fmSelected && fm != null) {
-            fmArtwork = ReliableFmStationLogoResolver.resolve(
-                context, fm.displayStation, fm.frequency, fm.pi, fm.ecc,
-                allFrequencies = listOf(fm.frequency) + fm.alternativeFrequencies,
-            )
-        }
-    }
-    val artwork = when {
-        fmSelected -> fmNowPlaying.coverUrl?.takeIf { fmNowPlaying.stationName.equals(fm?.displayStation, ignoreCase = true) } ?: fmArtwork
-        radioActive -> radio.artwork?.takeIf { it.isNotBlank() }
-        else -> song?.thumbnail
-    }
-    val shuffle by connection.shuffleModeEnabled.collectAsState()
-    val repeat by connection.repeatMode.collectAsState()
-    Column(modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        if (artwork != null) {
-            AsyncImage(model = artwork, contentDescription = null, modifier = Modifier.weight(1f).fillMaxWidth(), contentScale = ContentScale.Fit)
-        }
-        Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 2)
-        Text(subtitle, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
-        if (!radioActive && duration > 0) {
-            var drag by remember { mutableStateOf<Float?>(null) }
-            Slider(
-                value = drag ?: (position.toFloat() / duration).coerceIn(0f, 1f),
-                onValueChange = { drag = it },
-                onValueChangeFinished = {
-                    drag?.let { connection.seekTo((duration * it).toLong()) }
-                    drag = null
-                },
-            )
-        }
-        if (!radioActive) Row {
-            TextButton(onClick = connection::toggleShuffle) { Text(if (shuffle) "Shuffle an" else "Shuffle aus") }
-            TextButton(onClick = connection::cycleRepeatMode) { Text(when (repeat) { 1 -> "Titel wiederholen"; 2 -> "Alle wiederholen"; else -> "Repeat aus" }) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            TextButton(onClick = { if (radioActive) host?.adjacent(false) else connection.skipToPrevious() }) { Text("Zurück") }
-            Button(onClick = { if (radioActive) host?.toggle() else connection.togglePlayPause() }) { Text(if (playing) "Pause" else "Play") }
-            TextButton(onClick = { if (radioActive) host?.adjacent(true) else connection.skipToNext() }) { Text("Weiter") }
-        }
-    }
-}
-
-@Composable
-private fun Dudu7MusicQueue(connection: PlayerConnection, modifier: Modifier) {
-    val queue by connection.queueSongs.collectAsState()
-    val index by connection.currentMediaItemIndex.collectAsState()
-    LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        item { Text("Warteschlange", style = MaterialTheme.typography.titleMedium) }
-        items(queue.size) { i ->
-            val song = queue[i]
-            TextButton(onClick = { connection.skipToQueueItem(i) }, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth()) {
-                    Text((if (i == index) "▶ " else "") + song.title, maxLines = 2)
-                    Text(song.artists.joinToString(", ") { it.name }, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                }
-            }
-        }
-    }
-}
