@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 internal data class Dudu7VehiclePreferences(
@@ -27,6 +29,7 @@ internal data class Dudu7VehiclePreferences(
 
 internal object Dudu7VehicleSettings {
     private const val NAME = "dudu7_vehicle_ui"
+    private val migrationLock = Mutex()
     fun read(context: Context): Dudu7VehiclePreferences {
         val p = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
         return Dudu7VehiclePreferences(
@@ -64,7 +67,7 @@ internal object Dudu7VehicleSettings {
             .apply()
     }
 
-    suspend fun migrate(context: Context): Dudu7VehiclePreferences = withContext(Dispatchers.IO) {
+    suspend fun migrate(context: Context): Dudu7VehiclePreferences = migrationLock.withLock { withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
         if (prefs.getBoolean("legacyImported", false)) return@withContext read(context)
         val original = File(context.filesDir, "datastore/settings.preferences_pb")
@@ -97,7 +100,7 @@ internal object Dudu7VehicleSettings {
         }
         check(prefs.edit().putBoolean("legacyImported", true).commit())
         read(context)
-    }
+    } }
 }
 
 internal enum class Dudu7RadioViewType { LIST, GRID }

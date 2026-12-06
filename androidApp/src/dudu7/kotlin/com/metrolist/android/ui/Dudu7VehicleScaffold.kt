@@ -31,6 +31,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.metrolist.android.R
+import com.metrolist.android.listentogether.AndroidListenTogetherManager
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import com.metrolist.android.playback.Dudu7RadioRegistry
 import com.metrolist.android.playback.Dudu7WebRadioHost
 import com.metrolist.android.playback.Dudu7WebRadioState
@@ -200,11 +203,12 @@ internal fun Dudu7VehicleScaffold(
         onDispose { view.keepScreenOn = before }
     }
     LaunchedEffect(Unit) { connection.ensureConnected() }
+    val guest = AndroidListenTogetherManager.isGuestPlaybackLocked
     var lastRoute by remember { mutableStateOf(routeKey) }
     LaunchedEffect(routeKey) {
         if (lastRoute != routeKey) {
             lastRoute = routeKey
-            selected = routeTab
+            if (selected in paneTabs || routeTab != "DETAIL") selected = if (routeTab == "DETAIL") "HOME" else routeTab
         }
     }
     val choose: (String) -> Unit = { tab ->
@@ -223,6 +227,9 @@ internal fun Dudu7VehicleScaffold(
         fallback = { choose("SEARCH") },
     )
     BackHandler(enabled = selected in paneTabs) { choose("HOME") }
+    LaunchedEffect(selected, radioHost) {
+        if (selected == "PHYSICAL_RADIO" && radioHost != null && !fmSelected) radioHost.startFm()
+    }
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         val portrait = maxHeight > maxWidth
         Box(Modifier.fillMaxSize().vehicleHazeSource(haze).background(dominant)) {
@@ -233,7 +240,32 @@ internal fun Dudu7VehicleScaffold(
         }
         VehicleAdaptivePaneLayout(portrait, prefs.paneWeight, Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 8.dp)) {
             Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (fmSelected) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        PhysicalRadioPlayerPane(
+                            radio = FytPhysicalRadio,
+                            onStart = { radioHost?.startFm() },
+                            onStop = { radioHost?.stop() },
+                            onSearch = { query -> selected = "SEARCH"; onSearch(query) },
+                            onArtist = { id -> selected = "LIBRARY"; onArtist(id) },
+                            titleColor = textColor,
+                            secondaryTextColor = textColor.copy(alpha = 0.76f),
+                            playButtonContainerColor = textColor,
+                            playButtonContentColor = if (textColor == Color.White) Color.Black else Color.White,
+                            sideButtonContentColor = textColor,
+                            actionColor = textColor,
+                        )
+                    }
+                } else {
+                Box(Modifier.weight(1f).fillMaxWidth().pointerInput(isRadio, song?.id) {
+                    if (!isRadio) {
+                        var distance = 0f
+                        detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
+                            if (distance > 72.dp.toPx()) connection.skipToPrevious()
+                            if (distance < -72.dp.toPx()) connection.skipToNext()
+                        }) { change, amount -> change.consume(); distance += amount }
+                    }
+                }, contentAlignment = Alignment.Center) {
                     if (showLyrics && !isRadio) {
                         LyricsView(
                             noLyricsText = "Keine Liedtexte verfügbar", autoScrollText = "Automatisch scrollen", lyricsProvidedBy = { "Liedtexte von " + it },
@@ -257,13 +289,14 @@ internal fun Dudu7VehicleScaffold(
                     }
                     IconButton(onClick = voice) { Icon(painterResource(R.drawable.dudu7_mic), "Sprachsuche", tint = textColor) }
                     IconButton(onClick = { choose("VEHICLE_SETTINGS") }) { Icon(painterResource(R.drawable.dudu7_settings), "Dudu7-Einstellungen", tint = textColor) }
+                    Dudu7UpdateEntry()
                 }
                 var seek by remember(song?.id) { mutableStateOf<Long?>(null) }
                 VehiclePlayerControls(
                     title = if (fmSelected) fm?.displayStation ?: "FM" else if (isRadio) radio.stationName ?: "WebRadio" else song?.title ?: "Keine Wiedergabe",
                     artists = if (fmSelected) fm?.rt.orEmpty() else if (isRadio) radio.track ?: "WebRadio · Live" else song?.artists?.joinToString(", ") { it.name }.orEmpty(),
                     isPlaying = if (fmSelected) fm?.isActive == true && !fm.isMuted else if (isRadio) radio.playing else playing,
-                    isEnded = false, isGuest = false, isMuted = fm?.isMuted == true, isWebRadio = isRadio,
+                    isEnded = false, isGuest = guest, isMuted = fm?.isMuted == true, isWebRadio = isRadio,
                     canSkipPrevious = isRadio || song != null, canSkipNext = isRadio || ui.canSkipNext,
                     sliderValue = seek ?: position, duration = duration, canSeek = !isRadio && duration > 0,
                     isFavorite = ui.isLiked, likeEnabled = !isRadio && song != null, showRecognition = isRadio,
@@ -281,6 +314,7 @@ internal fun Dudu7VehicleScaffold(
                     onArtistClick = { if (!isRadio) song?.artists?.firstOrNull()?.id?.let { selected = "LIBRARY"; onArtist(it) } },
                     fallbackContent = {},
                 )
+                }
             }
             val shape = RoundedCornerShape(if (prefs.frosted) 24.dp else 12.dp)
             Surface(shape = shape, color = if (prefs.frosted) Color.Transparent else colors.surfaceContainer,
@@ -369,7 +403,6 @@ private fun Dudu7VehicleSettingsPane(p: Dudu7VehiclePreferences, change: (Dudu7V
         var locked by remember { mutableStateOf(Settings.shared.isQueueLocked) }
         Toggle("Warteschlange sperren", locked) { locked = it; Settings.shared.isQueueLocked = it }
         TextButton(onClick = onAllSettings) { Text("Alle MetroList-Einstellungen") }
-        Dudu7UpdateEntry()
         TextButton(onClick = onStandard) { Text("Standardansicht öffnen") }
     }
 }

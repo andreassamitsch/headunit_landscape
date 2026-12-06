@@ -501,7 +501,6 @@ fun MetrolistApp(
 
         val currentRoute = navigationState.backStacks[navigationState.topLevelRoute]?.last()
         val startupPresentation = LocalStartupPresentation.current
-        SideEffect { startupPresentation?.homeRequired = currentRoute == Screen.Home }
         val navigator = remember(navigationState) { Navigator(navigationState) }
         val homeScrollToTopEvents =
             remember {
@@ -807,6 +806,7 @@ fun MetrolistApp(
         var searchResultsVisible by rememberSaveable { mutableStateOf(false) }
         val isAndroidTv = remember(context) { context.isAndroidTv() }
         val dudu7VehicleMode = rememberDudu7VehicleMode(isAndroidTv)
+        SideEffect { startupPresentation?.homeRequired = currentRoute == Screen.Home && !dudu7VehicleMode.value }
         val isAutomotive = remember(context) { context.isAndroidAutomotive() }
         val adaptiveFormFactor =
             when {
@@ -1358,7 +1358,11 @@ fun MetrolistApp(
                         onIncomingIntentConsumed(intent)
                     }
 
-                    LaunchedEffect(pendingOpenPlayer, hasMedia) {
+                    LaunchedEffect(pendingOpenPlayer, hasMedia, dudu7VehicleMode.value) {
+                        if (dudu7VehicleMode.value) {
+                            pendingOpenPlayer = false
+                            return@LaunchedEffect
+                        }
                         if (pendingOpenPlayer && hasMedia) {
                             playerBottomSheetState.expandSoft()
                             pendingOpenPlayer = false
@@ -1430,7 +1434,7 @@ fun MetrolistApp(
                             Screen.Library -> "LIBRARY"
                             Screen.Search -> "SEARCH"
                             Screen.History -> "HISTORY"
-                            else -> "HOME"
+                            else -> "DETAIL"
                         },
                         onNavigate = { tab ->
                             when (tab) {
@@ -1598,7 +1602,7 @@ fun MetrolistApp(
                                                     }
                                                 val topBarActions: @Composable RowScope.() -> Unit = {
                                                     Dudu7VehicleModeButton(dudu7VehicleMode)
-                                                    Dudu7UpdateEntry()
+                                                    if (!dudu7VehicleMode.value) Dudu7UpdateEntry()
                                                     if (navigationState.topLevelRoute in setOf(Screen.Home, Screen.Library) &&
                                                         Screen.History !in railScreens
                                                     ) {
