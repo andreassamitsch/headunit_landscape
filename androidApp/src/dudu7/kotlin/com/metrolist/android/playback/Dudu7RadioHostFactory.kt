@@ -25,6 +25,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.net.URI
 
@@ -71,6 +73,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
     @Volatile private var fmOwned = false
     private var fmShutdown: Job? = null
     private var fmObserver: Job? = null
+    private var fmCommand: Job? = null
     val fmState = FytPhysicalRadio.state
     val fmSelected = MutableStateFlow(false)
     val fmAvailable: Boolean = dependencies.context.isDudu7FytDevice()
@@ -197,6 +200,20 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
         }
     }
 
+    fun runFmCommand(command: () -> Unit) {
+        if (!fmAvailable || released) return
+        if (fmOwned && fmState.value.isActive) {
+            command()
+            return
+        }
+        fmCommand?.cancel()
+        startFm()
+        fmCommand = dependencies.scope.launch {
+            val ready = withTimeoutOrNull(8_000L) { fmState.first { it.isActive && !it.isBusy } }
+            if (ready != null && fmOwned && !released) command()
+        }
+    }
+
     fun startFm() {
         if (!fmAvailable || released || fmOwned) return
         pending?.cancel()
@@ -264,6 +281,8 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
     }
 
     private fun stopFm() {
+        fmCommand?.cancel()
+        fmCommand = null
         if (!fmOwned) return
         fmOwned = false
         fmSelected.value = false

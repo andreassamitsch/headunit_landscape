@@ -79,13 +79,14 @@ internal object Dudu7VehicleSettings {
                 val keys = setOf("dudu7AlwaysStartPlayer", "dudu7StartWithLyrics", "dudu7PlayerPaneWeight", "dudu7FrostedIce",
                     "dudu7FrostedGlassStrength", "dudu7FrostedBlurStrength", "dudu7FrostTextureEnabled", "dudu7FrostTextureStrength",
                     "dudu7BackgroundBlurStrength", "dudu7BackgroundBottomScrimStrength", "dudu7AutoCenterQueue",
-                    "dudu7SwipeToRemoveQueue", "keepScreenOn")
+                    "dudu7SwipeToRemoveQueue", "keepScreenOn", "webRadioViewType", "fmRadioViewType")
                 val edit = prefs.edit()
                 data.asMap().forEach { (key, value) ->
                     if (key.name in keys && !prefs.contains(key.name)) when (value) {
                         is Boolean -> edit.putBoolean(key.name, value)
                         is Int -> edit.putInt(key.name, value)
                         is Float -> edit.putFloat(key.name, value)
+                        is String -> edit.putString(key.name, value)
                     }
                 }
                 check(edit.commit())
@@ -97,4 +98,19 @@ internal object Dudu7VehicleSettings {
         check(prefs.edit().putBoolean("legacyImported", true).commit())
         read(context)
     }
+}
+
+internal enum class Dudu7RadioViewType { LIST, GRID }
+
+@Composable
+internal fun rememberDudu7RadioViewType(key: String, default: Dudu7RadioViewType): MutableState<Dudu7RadioViewType> {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("dudu7_vehicle_ui", Context.MODE_PRIVATE) }
+    val state = remember(key) { mutableStateOf(runCatching { Dudu7RadioViewType.valueOf(prefs.getString(key, default.name).orEmpty().uppercase()) }.getOrDefault(default)) }
+    LaunchedEffect(state.value) { prefs.edit().putString(key, state.value.name).apply() }
+    return state
+}
+
+internal fun <T> MutableList<T>.moveDudu7Item(from: Int, to: Int) {
+    if (from in indices && to in indices && from != to) add(to, removeAt(from))
 }

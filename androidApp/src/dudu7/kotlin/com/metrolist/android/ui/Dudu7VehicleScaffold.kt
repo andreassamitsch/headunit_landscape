@@ -43,6 +43,8 @@ import com.metrolist.music.radio.fyt.FmNowPlayingResolver
 import com.metrolist.music.radio.fyt.FytPhysicalRadio
 import com.metrolist.music.radio.fyt.ReliableFmStationLogoResolver
 import com.metrolist.music.variant.*
+import com.metrolist.music.ui.screens.radio.WebRadioScreen
+import com.metrolist.music.ui.screens.radio.PhysicalRadioScreen
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.lyrics.LyricsView
 import com.metrolist.shared.ui.player.QueueScreen
@@ -325,7 +327,8 @@ internal fun Dudu7VehicleScaffold(
                                             onNavigateToListenTogether = { selected = "HOME"; onListenTogether() },
                                             modifier = Modifier.fillMaxSize(), handleDismissalBack = false)
                                     }
-                                    "WEBRADIO", "PHYSICAL_RADIO" -> Dudu7RadioPane(selected, Modifier.fillMaxSize().padding(8.dp))
+                                    "WEBRADIO" -> WebRadioScreen()
+                                    "PHYSICAL_RADIO" -> PhysicalRadioScreen()
                                     "VEHICLE_SETTINGS" -> Dudu7VehicleSettingsPane(prefs, changePrefs, onStandard = { mode.value = false }, onAllSettings = { selected = "HOME"; onNavigate("SETTINGS") })
                                     else -> content()
                                 }
