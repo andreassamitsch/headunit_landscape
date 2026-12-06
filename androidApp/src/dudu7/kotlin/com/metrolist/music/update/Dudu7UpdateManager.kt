@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import okhttp3.ConnectionSpec
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -167,14 +168,18 @@ internal fun evaluateDudu7SignerEvidence(
     )
 }
 
+internal fun createDudu7UpdateHttpClient(): OkHttpClient =
+    OkHttpClient.Builder()
+        .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
+        .followSslRedirects(false)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .build()
+
 internal class Dudu7UpdateManager(context: Context) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val client =
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
-            .build()
+    private val client = createDudu7UpdateHttpClient()
     private val _state = MutableStateFlow(Dudu7UpdateUiState())
     val state: StateFlow<Dudu7UpdateUiState> = _state.asStateFlow()
 

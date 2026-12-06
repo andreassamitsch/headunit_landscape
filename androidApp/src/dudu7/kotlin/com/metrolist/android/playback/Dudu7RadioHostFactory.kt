@@ -16,6 +16,8 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.metrolist.music.playback.Dudu7FmMediaButtonRouting
 import com.metrolist.music.radio.RadioStation
 import com.metrolist.music.radio.orderWebRadioFavourites
@@ -56,7 +58,8 @@ internal object Dudu7RadioRegistry {
 internal fun isPreviewWebRadioUrl(value: String): Boolean =
     runCatching {
         val uri = URI(value.trim())
-        uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank() && uri.userInfo == null
+        (uri.scheme.equals("http", ignoreCase = true) || uri.scheme.equals("https", ignoreCase = true)) &&
+            !uri.host.isNullOrBlank() && uri.userInfo == null
     }.getOrDefault(false)
 
 internal fun createDudu7RadioHost(dependencies: Dudu7RadioHostDependencies): Dudu7RadioHost =
@@ -139,7 +142,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
     fun play(station: RadioStation, favourites: List<RadioStation>) {
         if (released) return
         if (!isPreviewWebRadioUrl(station.streamUrl)) {
-            _state.value = _state.value.copy(error = "Nur HTTPS-Radiostreams sind in dieser Vorschau freigegeben.")
+            _state.value = _state.value.copy(error = "Ungültige Radiostream-Adresse. HTTP und HTTPS werden unterstützt.")
             return
         }
         pending?.cancel()
@@ -164,6 +167,13 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
                     suppressMusicCallback = false
                 }
                 val player = radioPlayer ?: ExoPlayer.Builder(dependencies.context)
+                    .setMediaSourceFactory(
+                        DefaultMediaSourceFactory(dependencies.context)
+                            .setDataSourceFactory(
+                                DefaultHttpDataSource.Factory()
+                                    .setAllowCrossProtocolRedirects(true),
+                            ),
+                    )
                     .build()
                     .also {
                         it.setAudioAttributes(

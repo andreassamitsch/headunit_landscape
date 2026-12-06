@@ -13,6 +13,13 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class Dudu7UpdateProtocolTest {
     @Test
+    fun `updater requires TLS despite radio cleartext support`() {
+        val client = createDudu7UpdateHttpClient()
+        assertTrue(client.connectionSpecs.all { it.isTls })
+        assertFalse(client.followSslRedirects)
+    }
+
+    @Test
     fun `selects newest non-draft Dudu7 release with manifest`() {
         val json = """[
           {"tag_name":"other-v9","draft":false,"assets":[]},

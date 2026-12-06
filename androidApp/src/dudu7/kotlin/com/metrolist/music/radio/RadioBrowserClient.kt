@@ -10,6 +10,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import com.metrolist.android.playback.isPreviewWebRadioUrl
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -170,7 +171,7 @@ object RadioBrowserClient {
         runCatching {
             withContext(Dispatchers.IO) {
                 val trimmed = input.trim()
-                require(trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                require(isPreviewWebRadioUrl(trimmed)) {
                     "Ungültige Stream-Adresse"
                 }
                 val lower = trimmed.lowercase()
@@ -191,7 +192,9 @@ object RadioBrowserClient {
                             .firstOrNull { it.isNotBlank() && !it.startsWith("#") }
                     }
                 require(!candidate.isNullOrBlank()) { "Keine Stream-Adresse in der Playlist gefunden" }
-                URI(trimmed).resolve(candidate).toString()
+                URI(trimmed).resolve(candidate).toString().also {
+                    require(isPreviewWebRadioUrl(it)) { "Ungültige Stream-Adresse in der Playlist" }
+                }
             }
         }
 
