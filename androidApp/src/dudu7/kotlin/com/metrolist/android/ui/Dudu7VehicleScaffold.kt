@@ -38,7 +38,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import com.metrolist.android.ui.player.MusicVideoSurface
-import com.metrolist.shared.ui.icons.MetrolistIcons
+import com.metrolist.shared.ui.components.LocalCompactVehiclePlaylist
 import com.metrolist.shared.ui.components.SleepTimerDialog
 import com.metrolist.android.playback.Dudu7RadioRegistry
 import com.metrolist.android.playback.Dudu7WebRadioHost
@@ -135,15 +135,24 @@ internal fun Dudu7VehicleScaffold(
     val panePrefs = remember(context) { context.getSharedPreferences("dudu7_vehicle_pane", Context.MODE_PRIVATE) }
     var selected by rememberSaveable {
         mutableStateOf(tabRoutes.entries.firstOrNull { it.value == panePrefs.getString("last_main_tab_route", null) }?.key
-            ?.takeIf { id -> available.any { it.id == id } } ?: "QUEUE")
+            ?.takeIf { id -> available.any { it.id == id } && id !in prefs.hiddenTabs } ?: "QUEUE")
     }
-    var ordered by remember(available) {
-        mutableStateOf(VehicleTabOrderStore.read(context, available.filter { it.id != "VEHICLE_SETTINGS" }.map { it.id }).mapNotNull { id -> available.find { it.id == id } })
+    var fullOrder by remember(available) {
+        mutableStateOf(VehicleTabOrderStore.read(context, vehicleTabs.map { it.id }))
     }
+    val availableIds = available.map { it.id }.toSet()
+    val hiddenForDisplay = prefs.hiddenTabs + (vehicleTabs.map { it.id }.toSet() - availableIds)
+    val ordered = VehicleTabOrderStore.visibleOrder(fullOrder, hiddenForDisplay).mapNotNull { id -> available.find { it.id == id } }
     val tabState = rememberLazyListState()
     val reorder = rememberReorderableLazyListState(tabState) { from, to ->
-        ordered = ordered.toMutableList().apply { add(to.index, removeAt(from.index)) }
-        VehicleTabOrderStore.persist(context, ordered.map { it.id })
+        fullOrder = VehicleTabOrderStore.moveVisible(fullOrder, hiddenForDisplay, from.index, to.index)
+        VehicleTabOrderStore.persist(context, fullOrder)
+    }
+    LaunchedEffect(prefs.hiddenTabs, available) {
+        if (selected in prefs.hiddenTabs || selected !in availableIds) {
+            selected = "QUEUE"
+            panePrefs.edit().putString("last_main_tab_route", "vehicle_queue").apply()
+        }
     }
     val haptic = LocalHapticFeedback.current
     val host by Dudu7RadioRegistry.host.collectAsState()
@@ -205,6 +214,9 @@ internal fun Dudu7VehicleScaffold(
         (ui.isVideoAvailable || ui.isVideoModeActive)
     val canCoverSeek by rememberUpdatedState(!isRadio && duration > 0 && song?.isLive != true &&
         videoResource?.isLive != true && !AndroidListenTogetherManager.isGuestPlaybackLocked)
+    val toggleVideo by rememberUpdatedState<(() -> Unit)?>(if (videoAvailable && !ui.isVideoModeResolving) {
+        { connection.setVideoMode(!videoActive) }
+    } else null)
     var updateRequest by rememberSaveable { mutableStateOf(0) }
     var sleepTimerOpen by rememberSaveable { mutableStateOf(false) }
     val sleepTimer by connection.sleepTimerState.collectAsState()
@@ -255,7 +267,9 @@ internal fun Dudu7VehicleScaffold(
         onSearch = { query -> selected = "SEARCH"; onSearch(query) },
         fallback = { choose("SEARCH") },
     )
-    BackHandler(enabled = selected in paneTabs) { choose("HOME") }
+    BackHandler(enabled = selected in paneTabs && (selected != "QUEUE" || "HOME" !in prefs.hiddenTabs)) {
+        if ("HOME" !in prefs.hiddenTabs) choose("HOME") else { selected = "QUEUE"; panePrefs.edit().putString("last_main_tab_route", "vehicle_queue").apply() }
+    }
     LaunchedEffect(selected, radioHost) {
         if (selected == "PHYSICAL_RADIO" && radioHost != null && !fmSelected) radioHost.startFm()
     }
@@ -333,6 +347,7 @@ internal fun Dudu7VehicleScaffold(
                                 .pointerInput(song?.id) {
                                     detectTapGestures(
                                         onTap = { showLyrics = true },
+                                        onLongPress = { toggleVideo?.invoke() },
                                         onDoubleTap = { offset ->
                                             if (canCoverSeek) viewModel.seekBy(dudu7CoverSeekDelta(offset.x, size.width))
                                         },
@@ -351,20 +366,6 @@ internal fun Dudu7VehicleScaffold(
                         AsyncImage(model = radio.stationLogo, contentDescription = radio.stationName,
                             contentScale = ContentScale.Fit, modifier = Modifier.align(Alignment.TopStart).padding(6.dp).size(48.dp)
                                 .clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.65f)))
-                    }
-                    if (videoAvailable) {
-                        IconButton(
-                            onClick = { showLyrics = false; connection.setVideoMode(!videoActive) },
-                            enabled = !ui.isVideoModeResolving,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
-                                .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(24.dp)),
-                        ) {
-                            Icon(
-                                if (videoActive) MetrolistIcons.Outlined.Headphones else MetrolistIcons.Outlined.SmartDisplay,
-                                if (videoActive) "Nur Audio" else "Musikvideo anzeigen",
-                                tint = Color.White,
-                            )
-                        }
                     }
                 }
                 var seek by remember(song?.id) { mutableStateOf<Long?>(null) }
@@ -425,8 +426,7 @@ internal fun Dudu7VehicleScaffold(
                     MaterialTheme(colorScheme = paneColors) {
                         Column(Modifier.fillMaxSize()) {
                             val tabColor = paneColors.onSurface
-                            Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
-                            LazyRow(state = tabState, modifier = Modifier.weight(1f).height(64.dp)
+                            LazyRow(state = tabState, modifier = Modifier.fillMaxWidth().height(64.dp)
                                 .background(if (prefs.frosted) tabColor.copy(alpha = 0.13f) else colors.surfaceContainerHigh).padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 itemsIndexed(ordered, key = { _, tab -> tab.id }) { _, tab ->
@@ -444,14 +444,6 @@ internal fun Dudu7VehicleScaffold(
                                     }
                                 }
                             }
-                            Tab(
-                                selected = selected == "VEHICLE_SETTINGS", onClick = { choose("VEHICLE_SETTINGS") },
-                                modifier = Modifier.width(76.dp).height(64.dp),
-                                selectedContentColor = tabColor, unselectedContentColor = tabColor.copy(alpha = 0.76f),
-                                icon = { Icon(painterResource(R.drawable.dudu7_settings), "Einstellungen") },
-                                text = { Text("Einst.", maxLines = 1) },
-                            )
-                            }
                             HorizontalDivider(color = tabColor.copy(alpha = 0.1f))
                             Box(Modifier.weight(1f).fillMaxWidth()) {
                                 when (selected) {
@@ -468,8 +460,8 @@ internal fun Dudu7VehicleScaffold(
                                     }
                                     "WEBRADIO" -> WebRadioScreen()
                                     "PHYSICAL_RADIO" -> PhysicalRadioScreen()
-                                    "VEHICLE_SETTINGS" -> Dudu7VehicleSettingsPane(prefs, changePrefs, onStandard = { mode.value = false }, onAllSettings = { selected = "HOME"; onNavigate("SETTINGS") }, onUpdates = { updateRequest++ }, onVoice = voice, onSleepTimer = { sleepTimerOpen = true })
-                                    else -> content()
+                                    "VEHICLE_SETTINGS" -> Dudu7VehicleSettingsPane(prefs, changePrefs, available, onStandard = { mode.value = false }, onAllSettings = { selected = "HOME"; onNavigate("SETTINGS") }, onUpdates = { updateRequest++ }, onVoice = voice, onSleepTimer = { sleepTimerOpen = true })
+                                    else -> CompositionLocalProvider(LocalCompactVehiclePlaylist provides true) { content() }
                                 }
                             }
                         }
@@ -481,7 +473,7 @@ internal fun Dudu7VehicleScaffold(
 }
 
 @Composable
-private fun Dudu7VehicleSettingsPane(p: Dudu7VehiclePreferences, change: (Dudu7VehiclePreferences) -> Unit, onStandard: () -> Unit, onAllSettings: () -> Unit, onUpdates: () -> Unit, onVoice: () -> Unit, onSleepTimer: () -> Unit) {
+private fun Dudu7VehicleSettingsPane(p: Dudu7VehiclePreferences, change: (Dudu7VehiclePreferences) -> Unit, available: List<VehicleTab>, onStandard: () -> Unit, onAllSettings: () -> Unit, onUpdates: () -> Unit, onVoice: () -> Unit, onSleepTimer: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp)) {
         Text("Dudu7-Oberfläche", style = MaterialTheme.typography.titleLarge)
         TextButton(onClick = onUpdates) { Text("Updates prüfen") }
@@ -494,6 +486,22 @@ private fun Dudu7VehicleSettingsPane(p: Dudu7VehiclePreferences, change: (Dudu7V
             Text(label + ": " + value, Modifier.padding(horizontal = 12.dp))
             Slider(value = value.toFloat(), onValueChange = { set(it.toInt()) }, valueRange = 0f..max.toFloat())
         }
+        Text("Sichtbare Tabs", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+        available.forEach { tab ->
+            val required = tab.id in VehicleTabOrderStore.requiredTabs
+            ListItem(
+                headlineContent = { Text(tab.label) },
+                leadingContent = { Icon(painterResource(tab.icon), null) },
+                supportingContent = if (required) ({ Text("Immer verfügbar") }) else null,
+                trailingContent = {
+                    Switch(checked = required || tab.id !in p.hiddenTabs, enabled = !required,
+                        onCheckedChange = { visible ->
+                            change(p.copy(hiddenTabs = if (visible) p.hiddenTabs - tab.id else p.hiddenTabs + tab.id))
+                        })
+                },
+            )
+        }
+        HorizontalDivider()
         Toggle("Immer mit Player und Warteschlange starten", p.alwaysStart) { change(p.copy(alwaysStart = it)) }
         Toggle("Mit Songtext statt Cover starten", p.startLyrics) { change(p.copy(startLyrics = it)) }
         Text("Player / rechter Bereich: 50 : 50")

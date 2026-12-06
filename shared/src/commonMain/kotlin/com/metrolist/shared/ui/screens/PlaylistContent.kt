@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,6 +73,7 @@ import com.metrolist.shared.ui.components.GroupedListItem
 import com.metrolist.shared.ui.components.InlineSearchRow
 import com.metrolist.shared.ui.components.LazyListScrollbar
 import com.metrolist.shared.ui.components.PlaylistHeader
+import com.metrolist.shared.ui.components.LocalCompactVehiclePlaylist
 import com.metrolist.shared.ui.components.PlaylistHeaderActions
 import com.metrolist.shared.ui.components.ReorderMenu
 import com.metrolist.shared.ui.components.ScrollingAddButton
@@ -319,7 +321,8 @@ fun PlaylistContent(
             selectionControls = selectionControls.takeIf { selectionActive },
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize().then(hingeSplit.modifier), contentAlignment = Alignment.TopCenter) {
-                val isWide = maxWidth.widthBreakpoint >= AdaptiveWidthBreakpoint.EXPANDED || hingeSplit.splitsPanes
+                val compactVehicle = LocalCompactVehiclePlaylist.current
+                val isWide = !compactVehicle && (maxWidth.widthBreakpoint >= AdaptiveWidthBreakpoint.EXPANDED || hingeSplit.splitsPanes)
                 SideEffect { twoPane = isWide }
                 val isMedium = maxWidth.widthBreakpoint == AdaptiveWidthBreakpoint.MEDIUM
                 val updateSearchQuery: (String) -> Unit = { newQuery ->
@@ -627,7 +630,7 @@ fun PlaylistContent(
                             item(key = "header") {
                                 Box(itemModifier) {
                                     if (loadingHeader != null) {
-                                        loadingHeader()
+                                        if (compactVehicle) LinearProgressIndicator(Modifier.fillMaxWidth()) else loadingHeader()
                                     } else {
                                         PlaylistHeader(
                                             modifier = Modifier.onSecondaryClick(onMoreOptions),

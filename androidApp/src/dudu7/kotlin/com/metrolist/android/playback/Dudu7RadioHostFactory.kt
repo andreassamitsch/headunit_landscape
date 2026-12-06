@@ -21,7 +21,8 @@ import com.metrolist.music.radio.WebRadioNowPlayingResolver
 import com.metrolist.music.recognition.Dudu7StreamRecognition
 import com.metrolist.shared.model.SongItem
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.datasource.DefaultHttpDataSource
+import com.metrolist.music.radio.Dudu7RadioHttp
+import kotlinx.coroutines.delay
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.metrolist.music.playback.Dudu7FmMediaButtonRouting
 import com.metrolist.music.radio.RadioStation
@@ -107,6 +108,8 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
     private val sourcePrefs = dependencies.context.getSharedPreferences("dudu7_source_playback", android.content.Context.MODE_PRIVATE)
 
     private var recognitionJob: Job? = null
+    private var liveRecovery: Job? = null
+    private var liveRecoveryAttempts = 0
     private var trackEpoch = 0L
     private val trackResolver = WebRadioNowPlayingResolver(dependencies.scope) { track ->
         val old = _state.value
@@ -157,9 +160,16 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
         }
     }
 
+    private fun cancelLiveRecovery() {
+        liveRecovery?.cancel()
+        liveRecovery = null
+        liveRecoveryAttempts = 0
+    }
+
     private fun synchronizeStation(player: Player) {
         val station = orderedStations.getOrNull(player.currentMediaItemIndex) ?: return
         if (station.uuid != _state.value.stationId) {
+            cancelLiveRecovery()
             clearTrack()
             lastWebStation = station
             sourcePrefs.edit().putString("last_webradio_media_id", station.mediaId).apply()
@@ -194,7 +204,28 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
 
         override fun onPlayerError(error: PlaybackException) {
             if (!_active.value || fmOwned) return
-            _state.value = _state.value.copy(playing = false, loading = false, error = error.errorCodeName)
+            val player = radioPlayer ?: return
+            val station = lastWebStation
+            Timber.w(error, "WebRadio playback error %s (%s)", error.errorCodeName, station?.name)
+            val hls = player.currentMediaItem?.localConfiguration?.mimeType == androidx.media3.common.MimeTypes.APPLICATION_M3U8
+            if (hls && station != null && player.playWhenReady && liveRecoveryAttempts < 2 &&
+                Dudu7RadioHttp.recoverableLiveError(error.errorCode)) {
+                if (liveRecovery?.isActive == true) return
+                val attempt = ++liveRecoveryAttempts
+                _state.value = _state.value.copy(playing = false, loading = true, error = null)
+                liveRecovery = dependencies.scope.launch {
+                    delay(1_000L * attempt)
+                    if (_active.value && !fmOwned && player === radioPlayer && player.playWhenReady &&
+                        station.uuid == lastWebStation?.uuid) {
+                        liveRecovery = null
+                        player.seekToDefaultPosition()
+                        player.prepare()
+                        player.play()
+                    }
+                }
+            } else {
+                _state.value = _state.value.copy(playing = false, loading = false, error = error.errorCodeName)
+            }
         }
     }
 
@@ -249,8 +280,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
                     .setMediaSourceFactory(
                         DefaultMediaSourceFactory(dependencies.context)
                             .setDataSourceFactory(
-                                DefaultHttpDataSource.Factory()
-                                    .setAllowCrossProtocolRedirects(true),
+                                Dudu7RadioHttp.factory(),
                             ),
                     )
                     .build()
@@ -259,10 +289,13 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
                             AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
                             true,
                         )
+                        it.trackSelectionParameters = it.trackSelectionParameters.buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
                         it.setHandleAudioBecomingNoisy(true)
                         it.addListener(listener)
                         radioPlayer = it
                     }
+                cancelLiveRecovery()
                 clearTrack()
                 orderedStations = stations
                 lastWebStation = station
@@ -359,6 +392,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
     }
 
     private fun stopWeb() {
+        cancelLiveRecovery()
         radioPlayer?.pause()
         radioPlayer?.stop()
         if (_active.value && !fmOwned) {
@@ -400,10 +434,12 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
         }
         val player = radioPlayer ?: return
         if (!_active.value) return
-        if (player.playWhenReady) {
+        if (player.playWhenReady && player.playbackState != Player.STATE_IDLE) {
+            cancelLiveRecovery()
             player.pause()
         } else {
-            if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            cancelLiveRecovery()
+            if (player.playbackState == Player.STATE_IDLE) { player.seekToDefaultPosition(); player.prepare() }
             player.play()
         }
     }
@@ -416,6 +452,7 @@ internal class Dudu7WebRadioHost(private val dependencies: Dudu7RadioHostDepende
         val player = radioPlayer ?: return
         if (!_active.value) return
         if (orderedStations.isEmpty()) return
+        cancelLiveRecovery()
         val target = (player.currentMediaItemIndex + (if (next) 1 else -1)).mod(orderedStations.size)
         _state.value = _state.value.copy(error = null)
         player.seekToDefaultPosition(target)

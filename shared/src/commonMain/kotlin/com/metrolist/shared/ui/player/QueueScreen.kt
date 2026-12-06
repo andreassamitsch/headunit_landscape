@@ -549,6 +549,7 @@ fun QueueScreen(
 
                 PlaylistHeader(
                     playlist = state.playlist,
+                    hidePlaylistTitle = embeddedVehiclePanel,
                     shape =
                         if (isDesktopPanel) {
                             RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 12.dp, bottomEnd = 12.dp)
@@ -1133,6 +1134,7 @@ private fun PlaylistHeader(
     onUnlockedChange: (Boolean) -> Unit,
     actions: @Composable RowScope.() -> Unit,
     modifier: Modifier = Modifier,
+    hidePlaylistTitle: Boolean = false,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1141,14 +1143,17 @@ private fun PlaylistHeader(
             modifier
                 .padding(horizontal = queueHorizontalInset)
                 .fillMaxWidth()
-                .heightIn(min = 64.dp),
+                .heightIn(min = if (hidePlaylistTitle) 40.dp else 64.dp),
     ) {
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = if (hidePlaylistTitle) 0.dp else 8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(
+                if (hidePlaylistTitle && selectedCount == 0) {
+                    Spacer(Modifier.weight(1f))
+                    if (isQueueLoading) ContainedLoadingIndicator(Modifier.size(24.dp), label = stringResource(Res.string.queue_loading))
+                } else Column(
                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
                     verticalArrangement = Arrangement.Center,
                 ) {

@@ -4,7 +4,8 @@ import com.metrolist.shared.recognition.RecognitionAudio
 import com.metrolist.shared.recognition.RecognitionResult
 import com.metrolist.shared.recognition.ShazamRecognitionClient
 import com.metrolist.shared.recognition.ShazamSignatureGenerator
-import androidx.media3.datasource.DefaultHttpDataSource
+import com.metrolist.music.radio.Dudu7RadioHttp
+import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import java.nio.ByteOrder
 
@@ -56,7 +57,7 @@ internal object Dudu7StreamRecognition {
                 }
             val player = ExoPlayer.Builder(context.applicationContext, renderersFactory)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(context.applicationContext)
-                    .setDataSourceFactory(DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)))
+                    .setDataSourceFactory(Dudu7RadioHttp.factory()))
                 .build()
             val listener =
                 object : Player.Listener {
@@ -75,6 +76,7 @@ internal object Dudu7StreamRecognition {
             player.setMediaItem(
                 MediaItem.Builder()
                     .setUri(streamUrl)
+                    .apply { if (Dudu7RadioHttp.isHls(streamUrl)) setMimeType(MimeTypes.APPLICATION_M3U8) }
                     .build(),
             )
             try {

@@ -176,3 +176,68 @@ jobs:
       - name: Remove temporary legacy signing material
         if: always() && matrix.variant == 'dudu7-device-test'
         run: rm -f "$RUNNER_TEMP/dudu7-legacy-test.keystore"
+  publish-requested-device-test:
+    needs: [import, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/kmp-migration-215' && contains(github.event.head_commit.message, '[dudu7-updater-test-234-239]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.import.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: platform-tools
+      - uses: actions/download-artifact@v6
+        with:
+          name: kmp-215-dudu7-device-test-unreleased
+          path: candidate
+      - name: Publish explicitly requested signed test candidate to existing updater
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ needs.import.outputs.commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$CANDIDATE_SHA"
+          run="$GITHUB_RUN_ID"
+          test "$sha" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feature/kmp-migration-215" --jq .object.sha)" = "$sha"
+          mapfile -t apks < <(find candidate -type f -name metrolist-dudu7-device-test.apk)
+          test "${#apks[@]}" -eq 1
+          apk="${apks[0]}"
+          original_manifest="$(dirname "$apk")/dudu7-update.json"
+          test -s "$original_manifest"
+          # The previous device test was versionCode 1410027. Also enforce monotonicity
+          # against the currently published updater release, using the same API contract.
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" > /tmp/releases.json
+          previous=$(jq -r '[.[] | select(.draft == false and (.tag_name | startswith("dudu7-v")) and any(.assets[]; .name == "dudu7-update.json"))][0].tag_name // empty' /tmp/releases.json)
+          minimum=1410032
+          if [[ -n "$previous" ]]; then
+            gh release download "$previous" -R "$GITHUB_REPOSITORY" -p dudu7-update.json -O /tmp/previous.json
+            published=$(jq -er '.versionCode | select(type == "number")' /tmp/previous.json)
+            if (( published > minimum )); then minimum="$published"; fi
+          fi
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          python3 tools/verify_dudu7_candidate.py "$apk" --build-tools "$tools" --minimum-version-code "$minimum" --output verified
+          diff -u <(jq -S . "$original_manifest") <(jq -S . verified/dudu7-update.json)
+          version=$(jq -r .versionName verified/dudu7-update.json)
+          code=$(jq -r .versionCode verified/dudu7-update.json)
+          tag="dudu7-v$version-$code"
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; inspect it rather than overwriting."
+            exit 1
+          fi
+          printf '%s\n' 'Gerätetest-Prerelease, ausdrücklich zur Bereitstellung im integrierten dudu7-Updater angefordert. Alle CI-Builds und Unit-Tests erfolgreich; tatsächlicher Gerätetest der neuen Änderungen (HLS und Oberfläche) steht aus. Vor Upgrade Backup empfohlen. Main bleibt unverändert.' > /tmp/release-notes.md
+          printf '\n\nSource: %s\nCI run: %s\nIssues: #234 #235 #236 #237 #238 #239\n' "$sha" "$run" >> /tmp/release-notes.md
+          # Draft until all verified files are uploaded. Existing updater skips drafts.
+          gh release create "$tag" "$apk" verified/dudu7-update.json "verified/$(basename "$apk").sha256" -R "$GITHUB_REPOSITORY" --target "$sha" --draft --prerelease --title "MetroList dudu7 $version ($code)" --notes-file /tmp/release-notes.md
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,assets | jq -e '.isDraft and ([.assets[].name] | sort) == ["dudu7-update.json","metrolist-dudu7-device-test.apk","metrolist-dudu7-device-test.apk.sha256"]' >/dev/null
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feature/kmp-migration-215" --jq .object.sha)" = "$sha"
+          gh release edit "$tag" -R "$GITHUB_REPOSITORY" --draft=false
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,url,assets

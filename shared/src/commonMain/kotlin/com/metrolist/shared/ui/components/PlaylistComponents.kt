@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +58,9 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
+/** Only supplied by the embedded Dudu7 vehicle pane; defaults preserve upstream layout. */
+val LocalCompactVehiclePlaylist = staticCompositionLocalOf { false }
+
 @Composable
 fun PlaylistHeader(
     playlist: PlaylistItem?,
@@ -72,6 +77,23 @@ fun PlaylistHeader(
     titleModifier: Modifier = Modifier,
     actions: @Composable (() -> Unit)? = null,
 ) {
+    if (LocalCompactVehiclePlaylist.current) {
+        Column(
+            modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            PlaylistTitleAndDescription(
+                playlist?.copy(description = null),
+                MaterialTheme.typography.titleLarge,
+                onEdit,
+                songCountLabel,
+                onAuthorClick,
+                titleModifier,
+            )
+            actions?.invoke()
+        }
+        return
+    }
     CollectionHeader(
         isWide = isWide,
         isMedium = isMedium,

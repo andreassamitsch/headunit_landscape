@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import com.metrolist.music.variant.VehicleTabOrderStore
 
 internal data class Dudu7VehiclePreferences(
     val alwaysStart: Boolean = true,
@@ -25,6 +26,7 @@ internal data class Dudu7VehiclePreferences(
     val autoCenter: Boolean = true,
     val swipeRemove: Boolean = true,
     val keepScreenOn: Boolean = true,
+    val hiddenTabs: Set<String> = emptySet(),
 )
 
 internal object Dudu7VehicleSettings {
@@ -46,6 +48,7 @@ internal object Dudu7VehicleSettings {
             p.getBoolean("dudu7AutoCenterQueue", true),
             p.getBoolean("dudu7SwipeToRemoveQueue", true),
             p.getBoolean("keepScreenOn", true),
+            VehicleTabOrderStore.optionalHiddenTabs(p.getStringSet("hiddenVehicleTabs", emptySet()).orEmpty()),
         )
     }
 
@@ -64,6 +67,7 @@ internal object Dudu7VehicleSettings {
             .putBoolean("dudu7AutoCenterQueue", v.autoCenter)
             .putBoolean("dudu7SwipeToRemoveQueue", v.swipeRemove)
             .putBoolean("keepScreenOn", v.keepScreenOn)
+            .putStringSet("hiddenVehicleTabs", VehicleTabOrderStore.optionalHiddenTabs(v.hiddenTabs))
             .apply()
     }
 
