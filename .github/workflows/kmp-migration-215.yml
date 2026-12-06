@@ -2,7 +2,7 @@ name: KMP migration 215 - isolated import and preview gate
 on:
   push:
     branches: [feature/kmp-migration-215]
-    paths: ['.github/workflows/kmp-migration-215.yml', 'androidApp/**', 'shared/**', 'tools/verify_dudu7_candidate.py', 'tools/test_verify_dudu7_candidate.py']
+    paths: ['.github/workflows/kmp-migration-215.yml', 'androidApp/**', 'shared/**', 'tools/verify_dudu7_candidate.py', 'tools/test_verify_dudu7_candidate.py', 'tools/ci/**', 'gradle/**', 'gradle.properties', 'settings.gradle.kts', 'build.gradle.kts']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,7 +23,9 @@ jobs:
           fetch-depth: 0
           submodules: false
       - name: Test release-verification helper (no signing or publication)
-        run: python3 tools/test_verify_dudu7_candidate.py
+        run: |
+          python3 tools/test_verify_dudu7_candidate.py
+          bash tools/ci/test_gradle_offline_first.sh
       - name: Import pinned upstream history and port isolated FM policies
         id: import
         shell: bash
@@ -91,7 +93,78 @@ jobs:
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4, original KMP CI
         with:
           packages: platform-tools
+      # Original upstream stays pristine; use CI helpers from the exact trusted fork.
+      - uses: actions/checkout@v6
+        if: matrix.variant == 'original'
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ needs.import.outputs.commit }}
+          path: .ci-policy
+          sparse-checkout: |
+            tools/ci
+            .github/workflows
+          persist-credentials: false
+      - name: Fingerprint original baseline and actual toolchain
+        id: baseline
+        if: matrix.variant == 'original'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${ImageOS:-}" || -z "${ImageVersion:-}" ]]; then
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          fingerprint=$(
+            {
+              git rev-parse HEAD
+              printf '%s\n' "$ImageOS" "$ImageVersion" "$(uname -m)"
+              java -version 2>&1
+              cat "$JAVA_HOME/release"
+              (cd "$ANDROID_HOME" && find . -name source.properties -type f -print0 | sort -z | xargs -0 -r sha256sum)
+              sha256sum .ci-policy/tools/ci/gradle_offline_first.sh
+              sed '/^  publish-requested-device-test:/,$d' .ci-policy/.github/workflows/kmp-migration-215.yml | sha256sum
+            } | sha256sum | cut -d' ' -f1
+          )
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          echo "eligible=true" >> "$GITHUB_OUTPUT"
+      - name: Restore exact verified original baseline
+        id: baseline-cache
+        if: matrix.variant == 'original' && steps.baseline.outputs.eligible == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/metrolist-original-baseline
+          key: kmp-original-verified-v1-${{ steps.baseline.outputs.fingerprint }}
+      - name: Verify baseline proof or require fresh original build
+        id: baseline-proof
+        if: matrix.variant == 'original'
+        env:
+          FINGERPRINT: ${{ steps.baseline.outputs.fingerprint }}
+          EXACT_HIT: ${{ steps.baseline-cache.outputs.cache-hit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/metrolist-original-baseline/proof.txt"
+          if [[ "$EXACT_HIT" == true && -n "$FINGERPRINT" && -f "$proof" ]] &&
+             [[ "$(head -n 1 "$proof")" == "$FINGERPRINT" ]] &&
+             grep -Eq '^verified-run=[0-9]+$' "$proof"; then
+            echo "reused=true" >> "$GITHUB_OUTPUT"
+            echo "Original baseline reused: $(tail -n 1 "$proof"), fingerprint $FINGERPRINT" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "reused=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: gradle/actions/setup-gradle@v4
+        if: steps.baseline-proof.outputs.reused != 'true'
+        with:
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/feature/kmp-migration-215' }}
+      - name: Restore Robolectric runtime SDK cache
+        if: steps.baseline-proof.outputs.reused != 'true'
+        id: robolectric-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: kmp-robolectric-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.variant }}-${{ hashFiles('gradle/libs.versions.toml', 'androidApp/src/test/**', 'androidApp/src/dudu7Test/**') }}
+          restore-keys: |
+            kmp-robolectric-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.variant }}-
       - name: Prepare existing Dudu7 debug signing identity (test artifact only)
         if: matrix.variant == 'dudu7-device-test'
         shell: bash
@@ -112,37 +185,21 @@ jobs:
             echo "DUDU7_VERSION_CODE=$((1410000 + GITHUB_RUN_NUMBER))"
           } >> "$GITHUB_ENV"
       - name: Build and unit-test Android variant
+        if: steps.baseline-proof.outputs.reused != 'true'
         env:
           VARIANT: ${{ matrix.variant }}
           SENTRY_IGNORE_ERRORS: 'true'
+          CI_POLICY: ${{ matrix.variant == 'original' && '.ci-policy' || '.' }}
         shell: bash
         run: |
           set -euo pipefail
           chmod +x gradlew
           args=()
           if [[ "$VARIANT" == "dudu7-device-test" ]]; then args+=(-Pdudu7Candidate=true "-Pdudu7VersionCode=$DUDU7_VERSION_CODE"); fi
-          # Retry infrastructure failures only, at both assembly and test stages.
-          # The pinned Foojay plugin resolved on the previous successful CI; its
-          # intermittent repository-resolution failure is eligible for retry.
-          run_gradle() {
-            local task="$1" log="$2" attempt
-            for attempt in 1 2 3; do
-              if ./gradlew "$task" --no-daemon --no-configuration-cache --stacktrace "${args[@]}" 2>&1 | tee "$log"; then
-                return 0
-              fi
-              if grep -Eq '(^|[[:space:]])e: file:|Compilation error|[0-9]+ tests completed, [1-9][0-9]* failed|AssertionError' "$log"; then
-                return 1
-              fi
-              if ! grep -Eq 'status code (429|502|503|504)|Read timed out|Connection reset|Plugin \\[id: .org.gradle.toolchains.foojay-resolver-convention., version: .1.0.0.\\] was not found' "$log" || [[ "$attempt" == 3 ]]; then
-                return 1
-              fi
-              sleep $((attempt * 30))
-            done
-            return 1
-          }
-          run_gradle :androidApp:assembleDebug /tmp/dudu7-assemble.log
-          run_gradle :androidApp:testDebugUnitTest /tmp/dudu7-tests.log
+          bash "$CI_POLICY/tools/ci/gradle_offline_first.sh" :androidApp:assembleDebug /tmp/dudu7-assemble.log "${args[@]}"
+          bash "$CI_POLICY/tools/ci/gradle_offline_first.sh" :androidApp:testDebugUnitTest /tmp/dudu7-tests.log "${args[@]}"
       - name: Validate APK metadata, signature and checksum (not a release)
+        if: steps.baseline-proof.outputs.reused != 'true'
         env:
           EXPECTED_PACKAGE: ${{ matrix.package }}
           VARIANT: ${{ matrix.variant }}
@@ -166,6 +223,7 @@ jobs:
           grep -q '^lib/arm64-v8a/' dist/apk-entries.txt
           grep -q '^lib/armeabi-v7a/' dist/apk-entries.txt
       - uses: actions/upload-artifact@v6
+        if: steps.baseline-proof.outputs.reused != 'true'
         with:
           name: kmp-215-${{ matrix.variant }}-unreleased
           path: |
@@ -173,6 +231,27 @@ jobs:
             androidApp/build/test-results/testDebugUnitTest/
           if-no-files-found: error
           retention-days: 14
+      - name: Save Robolectric runtime SDK cache after successful validation
+        if: steps.baseline-proof.outputs.reused != 'true' && steps.robolectric-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feature/kmp-migration-215'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.robolectric-cache.outputs.cache-primary-key }}
+      - name: Record verified original baseline
+        if: matrix.variant == 'original' && steps.baseline.outputs.eligible == 'true' && steps.baseline-proof.outputs.reused != 'true' && steps.baseline-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feature/kmp-migration-215'
+        env:
+          FINGERPRINT: ${{ steps.baseline.outputs.fingerprint }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/metrolist-original-baseline"
+          printf '%s\nverified-run=%s\n' "$FINGERPRINT" "$GITHUB_RUN_ID" > "$RUNNER_TEMP/metrolist-original-baseline/proof.txt"
+      - name: Save exact original baseline proof
+        if: matrix.variant == 'original' && steps.baseline.outputs.eligible == 'true' && steps.baseline-proof.outputs.reused != 'true' && steps.baseline-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feature/kmp-migration-215'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/metrolist-original-baseline
+          key: kmp-original-verified-v1-${{ steps.baseline.outputs.fingerprint }}
       - name: Remove temporary legacy signing material
         if: always() && matrix.variant == 'dudu7-device-test'
         run: rm -f "$RUNNER_TEMP/dudu7-legacy-test.keystore"
@@ -234,7 +313,7 @@ jobs:
             exit 1
           fi
           printf '%s\n' 'Gerätetest-Prerelease, ausdrücklich zur Bereitstellung im integrierten dudu7-Updater angefordert. Alle CI-Builds und Unit-Tests erfolgreich; tatsächlicher Gerätetest der neuen Änderungen (dynamische Artwork-Farben) steht aus. Vor Upgrade Backup empfohlen. Main bleibt unverändert.' > /tmp/release-notes.md
-          printf '\n\nSource: %s\nCI run: %s\nIssues: #242\n' "$sha" "$run" >> /tmp/release-notes.md
+          printf '\n\nSource: %s\nCI run: %s\nIssues: #242 #243\n' "$sha" "$run" >> /tmp/release-notes.md
           # Draft until all verified files are uploaded. Existing updater skips drafts.
           gh release create "$tag" "$apk" verified/dudu7-update.json "verified/$(basename "$apk").sha256" -R "$GITHUB_REPOSITORY" --target "$sha" --draft --prerelease --title "MetroList dudu7 $version ($code)" --notes-file /tmp/release-notes.md
           gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,assets | jq -e '.isDraft and ([.assets[].name] | sort) == ["dudu7-update.json","metrolist-dudu7-device-test.apk","metrolist-dudu7-device-test.apk.sha256"]' >/dev/null
