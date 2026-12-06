@@ -801,6 +801,9 @@ class PlayerConnection(
         }
     }
 
+    private val vehicleSongSelections = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val vehicleSongSelectionEvents: SharedFlow<Unit> = vehicleSongSelections
+
     fun playSong(
         song: SongItem,
         url: String,
@@ -827,6 +830,7 @@ class PlayerConnection(
         ) {
             return
         }
+        vehicleSongSelections.tryEmit(Unit)
         playSongInternal(song, url, startPositionMs, startVideo)
     }
 
@@ -1106,6 +1110,7 @@ class PlayerConnection(
             )
             return
         }
+        if (songs.isNotEmpty()) vehicleSongSelections.tryEmit(Unit)
         musicService?.playQueue(
             songs,
             startIndex,
@@ -1222,6 +1227,18 @@ class PlayerConnection(
             service.seekTo(position, source)
         }
         if (publishToRoom) AndroidListenTogetherManager.currentManager?.sendSeek(position)
+    }
+
+    private var vehicleGuestRestoreVolume = 1f
+
+    fun toggleVehicleGuestMute() {
+        if (!AndroidListenTogetherManager.isGuestPlaybackLocked) return
+        val player = musicService?.player ?: return
+        val current = volume.value
+        if (current > 0f) {
+            vehicleGuestRestoreVolume = current
+            player.setVolume(0f)
+        } else player.setVolume(vehicleGuestRestoreVolume.coerceIn(0.01f, 1f))
     }
 
     override fun setVolume(volume: Float) {
@@ -1429,6 +1446,7 @@ class PlayerConnection(
             listenTogetherPlaybackRequestsState.tryEmit(ListenTogetherPlaybackRequest(song = song))
             return
         }
+        vehicleSongSelections.tryEmit(Unit)
         musicService?.playMix(song, startPlaying = localSongChangeStartsPlayback())
     }
 

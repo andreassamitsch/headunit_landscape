@@ -55,6 +55,7 @@ import com.metrolist.music.variant.*
 import com.metrolist.music.ui.screens.radio.WebRadioScreen
 import com.metrolist.music.ui.screens.radio.PhysicalRadioScreen
 import com.metrolist.shared.model.isLive
+import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.lyrics.LyricsView
 import com.metrolist.shared.ui.player.QueueScreen
@@ -222,7 +223,16 @@ internal fun Dudu7VehicleScaffold(
         onDispose { view.keepScreenOn = before }
     }
     LaunchedEffect(Unit) { connection.ensureConnected() }
-    val guest = AndroidListenTogetherManager.isGuestPlaybackLocked
+    val guest by AndroidListenTogetherManager.isGuestPlaybackLockedFlow.collectAsState()
+    val volume by connection.volume.collectAsState()
+    val playbackState by connection.playbackState.collectAsState()
+    val likedIds by SongLikeState.likedSongIds.collectAsState()
+    LaunchedEffect(connection) {
+        connection.vehicleSongSelectionEvents.collect {
+            selected = "QUEUE"
+            panePrefs.edit().putString("last_main_tab_route", "vehicle_queue").apply()
+        }
+    }
     var lastRoute by remember { mutableStateOf(routeKey) }
     LaunchedEffect(routeKey) {
         if (lastRoute != routeKey) {
@@ -299,7 +309,14 @@ internal fun Dudu7VehicleScaffold(
                             modifier = Modifier.align(Alignment.TopStart).background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(24.dp)),
                         ) { Icon(painterResource(R.drawable.dudu7_lyrics), "Zurück zum Cover", tint = Color.White) }
                     } else {
-                        if (showVideo) {
+                        if (song == null && !isRadio) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Noch keine Wiedergabe", color = textColor, style = MaterialTheme.typography.titleLarge)
+                                Button(onClick = { selected = "LIBRARY"; onNavigate("LIKED") }) { Text("Songs, die ich mag") }
+                                OutlinedButton(onClick = { choose("SEARCH") }) { Text("Musik suchen", color = textColor) }
+                                OutlinedButton(onClick = { choose("LIBRARY") }) { Text("Mediathek öffnen", color = textColor) }
+                            }
+                        } else if (showVideo) {
                             MusicVideoSurface(
                                 player = connection.videoPlayer, artworkUrl = artwork,
                                 modifier = Modifier.fillMaxSize(), cornerRadius = 12.dp,
@@ -330,6 +347,11 @@ internal fun Dudu7VehicleScaffold(
                                 })
                         }
                     }
+                    if (isRadio && !radio.trackCover.isNullOrBlank() && !radio.stationLogo.isNullOrBlank()) {
+                        AsyncImage(model = radio.stationLogo, contentDescription = radio.stationName,
+                            contentScale = ContentScale.Fit, modifier = Modifier.align(Alignment.TopStart).padding(6.dp).size(48.dp)
+                                .clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.65f)))
+                    }
                     if (videoAvailable) {
                         IconButton(
                             onClick = { showLyrics = false; connection.setVideoMode(!videoActive) },
@@ -348,25 +370,46 @@ internal fun Dudu7VehicleScaffold(
                 var seek by remember(song?.id) { mutableStateOf<Long?>(null) }
                 MaterialTheme(colorScheme = playerColors) {
                 VehiclePlayerControls(
-                    title = if (fmSelected) fm?.displayStation ?: "FM" else if (isRadio) radio.stationName ?: "WebRadio" else song?.title ?: "Keine Wiedergabe",
-                    artists = if (fmSelected) fm?.rt.orEmpty() else if (isRadio) radio.track ?: "WebRadio · Live" else song?.artists?.joinToString(", ") { it.name }.orEmpty(),
+                    title = if (fmSelected) fm?.displayStation ?: "FM" else if (isRadio) radio.track ?: radio.stationName ?: "WebRadio" else song?.title ?: "Keine Wiedergabe",
+                    artists = if (fmSelected) fm?.rt.orEmpty() else if (isRadio) radio.artist ?: radio.stationName ?: "WebRadio · Live" else song?.artists?.joinToString(", ") { it.name }.orEmpty(),
                     isPlaying = if (fmSelected) fm?.isActive == true && !fm.isMuted else if (isRadio) radio.playing else playing,
-                    isEnded = false, isGuest = guest, isMuted = fm?.isMuted == true, isWebRadio = isRadio,
-                    canSkipPrevious = isRadio || song != null, canSkipNext = isRadio || ui.canSkipNext,
-                    sliderValue = seek ?: position, duration = duration, canSeek = !isRadio && duration > 0,
-                    isFavorite = ui.isLiked, likeEnabled = !isRadio && song != null, showRecognition = isRadio,
-                    recognitionInProgress = false, shuffleModeEnabled = !isRadio && ui.isShuffleOn, repeatMode = if (isRadio) 0 else ui.repeatMode,
+                    isEnded = !isRadio && playbackState == PlayerConnection.PlaybackState.ENDED, isGuest = guest, isMuted = if (guest) volume <= 0f else fm?.isMuted == true, isWebRadio = isRadio,
+                    canSkipPrevious = !guest && (isRadio || song != null), canSkipNext = !guest && (isRadio || ui.canSkipNext),
+                    sliderValue = seek ?: position, duration = duration, canSeek = !guest && !isRadio && duration > 0 && song?.isLive != true,
+                    isFavorite = if (isRadio) radio.resolvedSong?.id in likedIds else ui.isLiked, likeEnabled = if (isRadio) radio.resolvedSong != null else song != null,
+                    showRecognition = isRadio && radio.resolvedSong == null,
+                    recognitionInProgress = radio.recognizing, shuffleModeEnabled = !isRadio && ui.isShuffleOn, repeatMode = if (isRadio) 0 else ui.repeatMode,
                     textColor = textColor, playButtonContainerColor = textColor,
                     playButtonContentColor = if (textColor == Color.White) Color.Black else Color.White, sideButtonContentColor = textColor,
                     onPrevious = { if (isRadio) radioHost?.adjacent(false) else connection.skipToPrevious() },
-                    onPlayPause = { if (isRadio) radioHost?.toggle() else connection.togglePlayPause() },
+                    onPlayPause = { when {
+                        guest -> connection.toggleVehicleGuestMute()
+                        isRadio -> radioHost?.toggle()
+                        playbackState == PlayerConnection.PlaybackState.ENDED -> { connection.seekTo(0L); connection.play() }
+                        else -> connection.togglePlayPause()
+                    } },
                     onNext = { if (isRadio) radioHost?.adjacent(true) else connection.skipToNext() },
                     onToggleShuffle = { if (!isRadio) connection.toggleShuffle() }, onToggleRepeat = { if (!isRadio) connection.cycleRepeatMode() },
                     onSliderValueChange = { seek = it }, onSliderValueChangeFinished = { seek?.let(connection::seekTo); seek = null },
-                    onStartRadio = { if (!isRadio) song?.let(viewModel::startRadio) }, onToggleLike = { if (!isRadio) viewModel.toggleLike() },
-                    onRecognize = { selected = "SEARCH"; onNavigate("RECOGNITION") },
-                    onTitleClick = { if (!isRadio) song?.album?.id?.let { selected = "LIBRARY"; onAlbum(it) } },
-                    onArtistClick = { if (!isRadio) song?.artists?.firstOrNull()?.id?.let { selected = "LIBRARY"; onArtist(it) } },
+                    onStartRadio = { if (!isRadio && !guest) song?.let(viewModel::startRadio) }, onToggleLike = {
+                        if (isRadio) radio.resolvedSong?.let { SongLikeState.toggleLike(it) } else viewModel.toggleLike()
+                    },
+                    onRecognize = { radioHost?.recognizeCurrentTrack() },
+                    onTitleClick = {
+                        val query = if (isRadio) {
+                            if (radio.hasTrackMetadata) listOfNotNull(radio.artist, radio.track).joinToString(" ") else ""
+                        } else song?.let { it.artists.joinToString(" ") { a -> a.name } + " " + it.title }.orEmpty()
+                        if (query.isNotBlank()) { selected = "SEARCH"; onSearch(query.trim()) }
+                    },
+                    onArtistClick = {
+                        val artist = if (isRadio) radio.resolvedSong?.artists?.firstOrNull() else song?.artists?.firstOrNull()
+                        val id = artist?.id
+                        val name = artist?.name ?: radio.artist
+                        if (!isRadio || radio.hasTrackMetadata) {
+                            if (!id.isNullOrBlank()) { selected = "LIBRARY"; onArtist(id) }
+                            else if (!name.isNullOrBlank()) { selected = "SEARCH"; onSearch(name) }
+                        }
+                    },
                     fallbackContent = {},
                 )
                 }
@@ -392,7 +435,9 @@ internal fun Dudu7VehicleScaffold(
                                             val itemColor = tabColor.copy(alpha = if (selected == tab.id) 1f else 0.76f)
                                             Tab(selected = selected == tab.id, onClick = { if (!dragging) choose(tab.id) },
                                                 selectedContentColor = itemColor, unselectedContentColor = itemColor,
-                                                icon = { Icon(painterResource(tab.icon), tab.label, tint = itemColor) },
+                                                icon = { if (tab.id == "SEARCH" && selected == "SEARCH") {
+                                                    Icon(painterResource(R.drawable.dudu7_mic), "Sprachsuche", tint = itemColor, modifier = Modifier.clickable(onClick = voice))
+                                                } else Icon(painterResource(tab.icon), tab.label, tint = itemColor) },
                                                 text = { Text(tab.label, maxLines = 1, color = itemColor) })
                                             if (selected == tab.id) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).width(30.dp).height(3.dp).clip(RoundedCornerShape(50)).background(itemColor))
                                         }

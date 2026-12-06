@@ -1442,6 +1442,7 @@ fun MetrolistApp(
                                 "LIBRARY" -> navigator.navigateToRoot(Screen.Library)
                                 "SEARCH" -> navigator.navigateToRoot(Screen.Search)
                                 "HISTORY" -> navigator.navigate(Screen.History)
+                                "LIKED" -> navigator.navigate(Screen.AutoPlaylist("liked"))
                                 "SETTINGS" -> navigator.navigate(Screen.Settings)
                                 "RECOGNITION" -> navigator.navigate(Screen.Recognition)
                             }
