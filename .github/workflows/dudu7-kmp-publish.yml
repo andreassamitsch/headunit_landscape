@@ -1,0 +1,73 @@
+name: Dudu7 KMP verified updater publication
+on:
+  push:
+    branches: [feature/kmp-migration-215]
+    paths: ['docs/dudu7-kmp-release-request.json']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: dudu7-kmp-updater-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/feature/kmp-migration-215'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          packages: platform-tools
+      - name: Verify approved exact candidate and publish atomically
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          request=docs/dudu7-kmp-release-request.json
+          jq -e '.device_test_approved == true and (.device_test_evidence | type == "string" and length > 0) and (.run_id | type == "number") and (.candidate_sha | type == "string" and test("^[a-f0-9]{40}$"))' "$request" >/dev/null
+          run=$(jq -r .run_id "$request")
+          sha=$(jq -r .candidate_sha "$request")
+          git merge-base --is-ancestor "$sha" HEAD
+          git diff --quiet "$sha" HEAD -- androidApp shared tools/verify_dudu7_candidate.py
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > /tmp/ci.json
+          jq -e --arg sha "$sha" '.head_sha == $sha and .head_branch == "feature/kmp-migration-215" and .path == ".github/workflows/kmp-migration-215.yml" and .status == "completed" and .conclusion == "success"' /tmp/ci.json >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" > /tmp/jobs.json
+          jq -e '(.jobs | length == 4) and all(.jobs[]; .conclusion == "success") and any(.jobs[]; .name | startswith("build (dudu7-device-test"))' /tmp/jobs.json >/dev/null
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n kmp-215-dudu7-device-test-unreleased -D candidate
+          mapfile -t apks < <(find candidate -type f -name metrolist-dudu7-device-test.apk)
+          test "${#apks[@]}" -eq 1
+          apk="${apks[0]}"
+          original_manifest="$(dirname "$apk")/dudu7-update.json"
+          test -s "$original_manifest"
+          # The previous device test was versionCode 1410027. Also enforce monotonicity
+          # against the currently published updater release, using the same API contract.
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" > /tmp/releases.json
+          previous=$(jq -r '[.[] | select(.draft == false and (.tag_name | startswith("dudu7-v")) and any(.assets[]; .name == "dudu7-update.json"))][0].tag_name // empty' /tmp/releases.json)
+          minimum=1410027
+          if [[ -n "$previous" ]]; then
+            gh release download "$previous" -R "$GITHUB_REPOSITORY" -p dudu7-update.json -O /tmp/previous.json
+            published=$(jq -er '.versionCode | select(type == "number")' /tmp/previous.json)
+            if (( published > minimum )); then minimum="$published"; fi
+          fi
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          python3 tools/verify_dudu7_candidate.py "$apk" --build-tools "$tools" --minimum-version-code "$minimum" --output verified
+          diff -u <(jq -S . "$original_manifest") <(jq -S . verified/dudu7-update.json)
+          version=$(jq -r .versionName verified/dudu7-update.json)
+          code=$(jq -r .versionCode verified/dudu7-update.json)
+          tag="dudu7-v$version-$code"
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; inspect it rather than overwriting."
+            exit 1
+          fi
+          jq -r .device_test_evidence "$request" > /tmp/release-notes.md
+          printf '\n\nSource: %s\nCI run: %s\nIssues: #219 #220 #221 #222 #223 #224\n' "$sha" "$run" >> /tmp/release-notes.md
+          # Draft until all verified files are uploaded. Existing updater skips drafts.
+          gh release create "$tag" "$apk" verified/dudu7-update.json "verified/$(basename "$apk").sha256" -R "$GITHUB_REPOSITORY" --target "$sha" --draft --prerelease --title "MetroList dudu7 $version ($code)" --notes-file /tmp/release-notes.md
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,assets | jq -e '.isDraft and ([.assets[].name] | sort) == ["dudu7-update.json","metrolist-dudu7-device-test.apk","metrolist-dudu7-device-test.apk.sha256"]' >/dev/null
+          gh release edit "$tag" -R "$GITHUB_REPOSITORY" --draft=false
+          gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,url,assets

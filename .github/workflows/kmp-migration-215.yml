@@ -121,17 +121,27 @@ jobs:
           chmod +x gradlew
           args=()
           if [[ "$VARIANT" == "dudu7-device-test" ]]; then args+=(-Pdudu7Candidate=true "-Pdudu7VersionCode=$DUDU7_VERSION_CODE"); fi
-          # Compile and assemble before tests; retry only transient Maven/network resolution failures.
-          ./gradlew :androidApp:assembleDebug --no-daemon --no-configuration-cache --stacktrace "${args[@]}"
-          for attempt in 1 2 3; do
-            if ./gradlew :androidApp:testDebugUnitTest --no-daemon --no-configuration-cache --stacktrace "${args[@]}" 2>&1 | tee /tmp/dudu7-tests.log; then
-              exit 0
-            fi
-            if ! grep -Eq 'status code (429|502|503|504)|Read timed out|Connection reset' /tmp/dudu7-tests.log || [[ "$attempt" == 3 ]]; then
-              exit 1
-            fi
-            sleep $((attempt * 20))
-          done
+          # Retry infrastructure failures only, at both assembly and test stages.
+          # The pinned Foojay plugin resolved on the previous successful CI; its
+          # intermittent repository-resolution failure is eligible for retry.
+          run_gradle() {
+            local task="$1" log="$2" attempt
+            for attempt in 1 2 3; do
+              if ./gradlew "$task" --no-daemon --no-configuration-cache --stacktrace "${args[@]}" 2>&1 | tee "$log"; then
+                return 0
+              fi
+              if grep -Eq '(^|[[:space:]])e: file:|Compilation error|[0-9]+ tests completed, [1-9][0-9]* failed|AssertionError' "$log"; then
+                return 1
+              fi
+              if ! grep -Eq 'status code (429|502|503|504)|Read timed out|Connection reset|Plugin \\[id: .org.gradle.toolchains.foojay-resolver-convention., version: .1.0.0.\\] was not found' "$log" || [[ "$attempt" == 3 ]]; then
+                return 1
+              fi
+              sleep $((attempt * 30))
+            done
+            return 1
+          }
+          run_gradle :androidApp:assembleDebug /tmp/dudu7-assemble.log
+          run_gradle :androidApp:testDebugUnitTest /tmp/dudu7-tests.log
       - name: Validate APK metadata, signature and checksum (not a release)
         env:
           EXPECTED_PACKAGE: ${{ matrix.package }}
