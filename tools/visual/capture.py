@@ -41,8 +41,12 @@ def seed_file(name, data):
     assert re.fullmatch(r"[a-zA-Z0-9_./-]+", name) and ".." not in name
     directory = name.rsplit("/", 1)[0]
     shell("run-as", package, "mkdir", "-p", directory)
-    adb("exec-in", f"run-as {package} sh -c 'cat > {name}'", data=data)
-    assert int(shell("run-as", package, "wc", "-c", name).split()[0]) == len(data)
+    # shell v2 reports the remote exit status; no PTY or nested shell redirection.
+    # tee writes as the debuggable app UID, preserving arbitrary protobuf bytes.
+    adb("shell", "-T", "run-as", package, "tee", name, data=data)
+    actual = adb("exec-out", "run-as", package, "cat", name)
+    if actual != data:
+        raise RuntimeError(f"Fixture verification failed for {name}: expected {len(data)} bytes, read {len(actual)}")
 
 def prefs(name, values):
     root = ET.Element("map")
