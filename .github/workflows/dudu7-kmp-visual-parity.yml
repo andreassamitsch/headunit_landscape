@@ -71,8 +71,17 @@ jobs:
               echo "::error::KVM device absent or inaccessible after explicit setup"
               exit 1
             fi
-            python3 -c 'from PIL import Image' || python3 -m pip install --user pillow
-            command -v ffmpeg
+            if ! python3 -c 'from PIL import Image' 2>/dev/null; then
+              python3 -m pip install --user pillow
+            fi
+            python3 -c 'from PIL import Image; print("Pillow ready")'
+            if ! command -v ffmpeg; then
+              echo 'FFmpeg missing; installing fixture audio encoder'
+              sudo apt-get update -o Acquire::Retries=3
+              sudo apt-get install -y --no-install-recommends ffmpeg
+            fi
+            ffmpeg -version | sed -n '1p'
+            echo 'Visual preflight complete'
           } 2>&1 | tee results/preflight.log
       - name: Build isolated x86_64 visual-test APK (never release)
         env:
