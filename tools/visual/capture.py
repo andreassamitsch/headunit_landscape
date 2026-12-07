@@ -126,21 +126,59 @@ def seed(glass=55, blur=12, frost=True, grid=False):
                 for name in ("red", "blue")]
     prefs("metrolist_webradio", {"stations": json.dumps(stations)})
 
+def screen_size():
+    import io
+    with Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))) as im:
+        return im.size
+
+def assert_display(portrait=False):
+    expected = (720, 1280) if portrait else (1280, 720)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        actual = screen_size()
+        if actual == expected:
+            return
+        time.sleep(1)
+    raise AssertionError(f"Display geometry {actual}, expected {expected}; refusing off-screen input")
+
+def focus():
+    lines = shell("dumpsys", "window", "windows").splitlines()
+    return next((line.strip() for line in lines if "mCurrentFocus=" in line), "")
+
 def start():
-    shell("am", "start", "-W", "-n", f"{package}/{activity}")
-    time.sleep(5)
+    launch = shell("am", "start", "-W", "-n", f"{package}/{activity}")
+    with (out / "launch.log").open("a") as log:
+        log.write(launch + "\n")
+    time.sleep(8)
+    dismiss_initial()
+    assert_display()
+    if package not in focus():
+        raise AssertionError(f"Test app not focused after launch: {focus()}")
+    # Record actual startup UI before sending any navigation gesture.
+    (out / "launch.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    data, _ = xml()
+    (out / "launch.xml").write_bytes(data)
 
 def configure(portrait=False):
+    shell("input", "keyevent", "KEYCODE_WAKEUP", check=False)
+    shell("wm", "dismiss-keyguard", check=False)
+    shell("svc", "power", "stayon", "true", check=False)
     shell("settings", "put", "system", "accelerometer_rotation", "0")
-    shell("wm", "size", "720x1280")
+    # Match the proven legacy smoke-test geometry. Do not rely on rotation
+    # of a portrait-sized phone display: both apps stayed portrait last run.
+    shell("settings", "put", "system", "user_rotation", "0")
+    shell("wm", "user-rotation", "lock", "0", check=False)
+    shell("wm", "set-ignore-orientation-request", "true", check=False)
+    shell("wm", "size", "720x1280" if portrait else "1280x720")
     shell("wm", "density", "200")
     shell("settings", "put", "system", "font_scale", "1.0")
     shell("cmd", "uimode", "night", "yes", check=False)
-    shell("settings", "put", "system", "user_rotation", "0" if portrait else "1")
-    shell("cmd", "window", "user-rotation", "lock", "0" if portrait else "1", check=False)
     for key in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
         shell("settings", "put", "global", key, "0")
-    time.sleep(2)
+    assert_display(portrait)
+    with (out / "geometry.log").open("a") as log:
+        log.write(f"portrait={portrait} screenshot={screen_size()}\n")
+        log.write(shell("wm", "size") + "\n" + shell("wm", "density") + "\n")
 
 def xml():
     shell("uiautomator", "dump", "/sdcard/visual.xml", timeout=25)
@@ -183,6 +221,9 @@ def landscape_tab(x1,y1,x2,y2):
     return x1 >= 590 and y1 < 150
 
 def open_tab(label, aliases=()):
+    assert_display()
+    if package not in focus():
+        raise AssertionError(f"Cannot navigate {label}: app not focused: {focus()}")
     for attempt in range(3):
         try:
             tap((label, *aliases), landscape_tab)
@@ -198,9 +239,15 @@ def open_tab(label, aliases=()):
                         if current is None: break
                 time.sleep(1)
             raise AssertionError(f"Tab not reported selected after tap: {label}")
-        except AssertionError:
-            shell("input", "swipe", "1190", "82", "690", "82", "400")
-    raise AssertionError(f"Tab not accessible: {label}")
+        except AssertionError as e:
+            # Never swipe against a launcher, dialog or portrait display.
+            assert_display()
+            if package not in focus():
+                raise AssertionError(f"Lost app focus while navigating {label}: {focus()}") from e
+            if attempt < 2:
+                shell("input", "swipe", "1190", "82", "690", "82", "400")
+            else:
+                raise AssertionError(f"Tab not accessible: {label}: {e}") from e
 
 def capture(name, *, require=(), region=None, portrait=False, note=""):
     data = adb("exec-out", "screencap", "-p")
@@ -224,13 +271,18 @@ def scenario(name, fn):
         results[name] = {"status": "failed", "error": str(e)}
         with contextlib.suppress(Exception):
             (out / (name + "-failure.png")).write_bytes(adb("exec-out", "screencap", "-p"))
+        with contextlib.suppress(Exception):
+            data, _ = xml()
+            (out / (name + "-failure.xml")).write_bytes(data)
+        with contextlib.suppress(Exception):
+            (out / (name + "-focus.txt")).write_text(focus())
         print(f"FAILED {name}: {e}", flush=True)
 
 def dismiss_initial():
     for _ in range(3):
         try:
             _, root = xml()
-            n = next(nodes(root, ("Später", "Nicht jetzt", "Later", "Not now", "Schließen", "Close", "Skip", "Überspringen")), None)
+            n = next(nodes(root, ("Später", "Nicht jetzt", "Later", "Not now", "Schließen", "Close", "Skip", "Überspringen", "Allow", "Zulassen", "While using the app", "Bei Nutzung der App")), None)
             if n is None: return
             x1,y1,x2,y2 = bounds(n)
             shell("input","tap",str((x1+x2)//2),str((y1+y2)//2))
@@ -272,11 +324,13 @@ try:
     configure()
     adb("install","-g",str(a.apk.resolve()),timeout=180)
     shell("pm","clear",package)
+    # pm clear can reset permissions granted during install.
+    for permission in ("POST_NOTIFICATIONS", "RECORD_AUDIO"):
+        shell("pm", "grant", package, "android.permission." + permission, check=False)
     server = fixture()
     seed()
     adb("logcat","-c")
     start()
-    dismiss_initial()
     scenario("empty_queue", lambda: (open_tab("Warteschlange", ("Queue",)), capture("empty_queue", require=("Warteschlange", "Queue"), region=landscape_tab)))
     scenario("radio_list", radio_list)
     scenario("radio_grid", radio_grid)
@@ -295,15 +349,12 @@ try:
     # Isolate preference changes by restarting the app, not by using hidden test UI.
     seed(glass=0, blur=0, frost=True)
     start()
-    dismiss_initial()
     scenario("glass_zero", lambda: station("glass_zero", "Fixture Red"))
     seed(glass=100, blur=24, frost=True)
     start()
-    dismiss_initial()
     scenario("glass_full", lambda: station("glass_full", "Fixture Red"))
     seed(frost=False)
     start()
-    dismiss_initial()
     scenario("glass_off", lambda: station("glass_off", "Fixture Red"))
     configure(portrait=True)
     time.sleep(3)
@@ -311,12 +362,20 @@ try:
 except Exception as e:
     results["fatal"] = {"status":"failed","error":str(e)}
     traceback.print_exc()
+    with contextlib.suppress(Exception):
+        (out / "fatal.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    with contextlib.suppress(Exception):
+        data, _ = xml()
+        (out / "fatal.xml").write_bytes(data)
+        (out / "fatal-focus.txt").write_text(focus())
 finally:
     (out / "result.json").write_text(json.dumps({"version": a.version, "package": package, "scenarios":results}, indent=2))
     with contextlib.suppress(Exception):
         (out / "logcat.txt").write_bytes(adb("logcat","-d","-v","threadtime"))
         (out / "display.txt").write_text(shell("wm","size") + "\n" + shell("wm","density"))
         (out / "activities.txt").write_text(shell("dumpsys","activity","activities"))
+        (out / "windows.txt").write_text(shell("dumpsys","window","windows"))
+        (out / "display-details.txt").write_text(shell("dumpsys","display"))
     if server: server.shutdown()
     # Do not let a screenshot of a failed target silently count as a pass.
     if not results or any(r["status"] != "captured" for r in results.values()):
