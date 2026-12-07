@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""Real APK screenshots; no production signing, accounts, remote media or device required."""
+import argparse
+import contextlib
+import functools
+import http.server
+import json
+import re
+import struct
+import subprocess
+import threading
+import time
+import traceback
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from PIL import Image, ImageDraw
+
+p = argparse.ArgumentParser()
+p.add_argument("--version", choices=("legacy", "kmp"), required=True)
+p.add_argument("--apk", type=Path, required=True)
+p.add_argument("--out", type=Path, required=True)
+a = p.parse_args()
+out = a.out.resolve()
+out.mkdir(parents=True, exist_ok=True)
+package = re.search(r"package: name='([^']+)'", (out / "badging.txt").read_text()).group(1)
+assert package in ("com.metrolist.music.dudu7", "com.metrolist.music.dudu7.debug", "com.metrolist.music.dudu7.kmp.preview.debug"), package
+activity = "com.metrolist.music.MainActivity" if a.version == "legacy" else "com.metrolist.android.MainActivity"
+results = {}
+port = 18765
+
+def adb(*args, data=None, check=True, timeout=45):
+    r = subprocess.run(["adb", *args], input=data, capture_output=True, timeout=timeout)
+    if check and r.returncode:
+        raise RuntimeError(f"adb {args}: {r.stderr.decode(errors='replace')} {r.stdout.decode(errors='replace')}")
+    return r.stdout
+
+def shell(*args, **kw):
+    return adb("shell", *args, **kw).decode(errors="replace").strip()
+
+def seed_file(name, data):
+    assert re.fullmatch(r"[a-zA-Z0-9_./-]+", name) and ".." not in name
+    directory = name.rsplit("/", 1)[0]
+    shell("run-as", package, "mkdir", "-p", directory)
+    adb("exec-in", "run-as", package, "sh", "-c", f"cat > {name}", data=data)
+    assert int(shell("run-as", package, "wc", "-c", name).split()[0]) == len(data)
+
+def prefs(name, values):
+    root = ET.Element("map")
+    for k, v in values.items():
+        if isinstance(v, bool):
+            ET.SubElement(root, "boolean", name=k, value=str(v).lower())
+        elif isinstance(v, int):
+            ET.SubElement(root, "int", name=k, value=str(v))
+        elif isinstance(v, float):
+            ET.SubElement(root, "float", name=k, value=str(v))
+        else:
+            ET.SubElement(root, "string", name=k).text = v
+    seed_file(f"shared_prefs/{name}.xml", ET.tostring(root, encoding="utf-8", xml_declaration=True))
+
+# AndroidX Preferences DataStore wire format: map< string, Value >, bool=1, float=2,
+# int32=3, string=5. Only synthetic vehicle UI keys; no account or database data.
+def varint(n):
+    buf = bytearray()
+    while n > 127:
+        buf.append((n & 127) | 128)
+        n >>= 7
+    buf.append(n)
+    return bytes(buf)
+
+def length_field(n, data):
+    return varint(n << 3 | 2) + varint(len(data)) + data
+
+def datastore(values):
+    out = bytearray()
+    for k, v in values.items():
+        if isinstance(v, bool): value = b"\x08" + varint(int(v))
+        elif isinstance(v, float): value = b"\x15" + struct.pack("<f", v)
+        elif isinstance(v, int): value = b"\x18" + varint(v)
+        else: value = length_field(5, v.encode())
+        out.extend(length_field(1, length_field(1, k.encode()) + length_field(2, value)))
+    return bytes(out)
+
+def fixture():
+    folder = out / "fixture"
+    folder.mkdir(exist_ok=True)
+    for name, bg, fg in [("red", "#971f35", "#f7b76b"), ("blue", "#164795", "#63d9e8")]:
+        im = Image.new("RGB", (640, 640), bg)
+        d = ImageDraw.Draw(im)
+        d.rectangle((15, 15, 240, 560), fill=fg)
+        d.ellipse((220, 100, 620, 500), fill=fg)
+        d.rectangle((250, 400, 490, 625), fill=bg)
+        im.save(folder / (name + ".png"))
+    # Finite, local MP3; no dependency on live station or YouTube availability.
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                    "-i", "sine=frequency=440:sample_rate=44100", "-t", "240", "-ac", "2",
+                    "-b:a", "96k", str(folder / "fixture.mp3")], check=True, timeout=60)
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(folder))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    adb("reverse", f"tcp:{port}", f"tcp:{port}")
+    return server
+
+def seed(glass=55, blur=12, frost=True, grid=False):
+    settings = dict(dudu7AlwaysStartPlayer=True, dudu7StartWithLyrics=False,
+                    dudu7PlayerPaneWeight=0.5, dudu7FrostedIce=frost,
+                    dudu7FrostedGlassStrength=glass, dudu7FrostedBlurStrength=blur,
+                    dudu7FrostTextureEnabled=False, dudu7FrostTextureStrength=35,
+                    dudu7BackgroundBlurStrength=120, dudu7BackgroundBottomScrimStrength=35,
+                    dudu7AutoCenterQueue=True, dudu7SwipeToRemoveQueue=True,
+                    queueEditLock=False, webRadioViewType="GRID" if grid else "LIST")
+    shell("am", "force-stop", package)
+    if a.version == "legacy":
+        seed_file("files/datastore/settings.preferences_pb", datastore({**settings, "playerBackgroundStyle": "BLUR", "darkMode": "ON"}))
+    else:
+        prefs("metrolist_onboarding", {"completed_v1": True})
+        prefs("dudu7_vehicle_ui", {**settings, "legacyImported": True})
+    prefs("dudu7_vehicle_pane", {"last_main_tab_route": "vehicle_queue"})
+    stations = [dict(uuid=f"visual-{name}", name=f"Fixture {name.title()}",
+                     streamUrl=f"http://127.0.0.1:{port}/fixture.mp3?station={name}",
+                     favicon=f"http://127.0.0.1:{port}/{name}.png", manualFavicon=True,
+                     country="Austria", language="de", tags="Test", codec="MP3", bitrate=96)
+                for name in ("red", "blue")]
+    prefs("metrolist_webradio", {"stations": json.dumps(stations)})
+
+def start():
+    shell("am", "start", "-W", "-n", f"{package}/{activity}")
+    time.sleep(5)
+
+def configure(portrait=False):
+    shell("settings", "put", "system", "accelerometer_rotation", "0")
+    shell("wm", "size", "720x1280")
+    shell("wm", "density", "200")
+    shell("settings", "put", "system", "font_scale", "1.0")
+    shell("cmd", "uimode", "night", "yes", check=False)
+    shell("settings", "put", "system", "user_rotation", "0" if portrait else "1")
+    shell("cmd", "window", "user-rotation", "lock", "0" if portrait else "1", check=False)
+    for key in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
+        shell("settings", "put", "global", key, "0")
+    time.sleep(2)
+
+def xml():
+    shell("uiautomator", "dump", "/sdcard/visual.xml", timeout=25)
+    data = adb("exec-out", "cat", "/sdcard/visual.xml")
+    return data, ET.fromstring(data)
+
+def bounds(n):
+    m = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.get("bounds", ""))
+    return tuple(map(int, m.groups())) if m else (0,0,0,0)
+
+def nodes(root, labels, region=None):
+    labels = {s.casefold() for s in labels}
+    for n in root.iter("node"):
+        texts = (n.get("text", ""), n.get("content-desc", ""))
+        if not any(t.casefold() in labels for t in texts):
+            continue
+        x1,y1,x2,y2 = bounds(n)
+        if x2 <= x1 or y2 <= y1: continue
+        if region and not region(x1,y1,x2,y2): continue
+        yield n
+
+def wait_node(labels, region=None, seconds=18):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            _, root = xml()
+            n = next(nodes(root, labels, region), None)
+            if n is not None: return n
+        except (RuntimeError, ET.ParseError, subprocess.TimeoutExpired): pass
+        time.sleep(1)
+    raise AssertionError(f"UI target not reached: {labels}")
+
+def tap(labels, region=None):
+    n = wait_node(labels, region)
+    x1,y1,x2,y2 = bounds(n)
+    shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+    time.sleep(1.5)
+
+def landscape_tab(x1,y1,x2,y2):
+    return x1 >= 590 and y1 < 150
+
+def open_tab(label, aliases=()):
+    for attempt in range(3):
+        try:
+            tap((label, *aliases), landscape_tab)
+            # Verify selected tab if semantics are exported; otherwise assert a distinct
+            # screen landmark at the call site. A screenshot alone is not success.
+            return
+        except AssertionError:
+            shell("input", "swipe", "1190", "82", "690", "82", "400")
+    raise AssertionError(f"Tab not accessible: {label}")
+
+def capture(name, *, require=(), region=None, portrait=False, note=""):
+    data = adb("exec-out", "screencap", "-p")
+    path = out / (name + ".png")
+    path.write_bytes(data)
+    with Image.open(path) as im:
+        expected = (720,1280) if portrait else (1280,720)
+        assert im.size == expected, f"wrong screenshot resolution {im.size}, expected {expected}"
+    data, root = xml()
+    (out / (name + ".xml")).write_bytes(data)
+    if not any(n.get("package") == package for n in root.iter("node")):
+        raise AssertionError("Foreground isn't test app")
+    if require and not list(nodes(root, require, region)):
+        raise AssertionError(f"{name}: required landmark missing: {require}")
+    results[name] = {"status": "captured", "note": note, "landmark": list(require)}
+
+def scenario(name, fn):
+    try:
+        fn()
+    except Exception as e:
+        results[name] = {"status": "failed", "error": str(e)}
+        with contextlib.suppress(Exception):
+            (out / (name + "-failure.png")).write_bytes(adb("exec-out", "screencap", "-p"))
+        print(f"FAILED {name}: {e}", flush=True)
+
+def dismiss_initial():
+    for _ in range(3):
+        try:
+            _, root = xml()
+            n = next(nodes(root, ("Später", "Nicht jetzt", "Later", "Not now", "Schließen", "Close", "Skip", "Überspringen")), None)
+            if n is None: return
+            x1,y1,x2,y2 = bounds(n)
+            shell("input","tap",str((x1+x2)//2),str((y1+y2)//2))
+            time.sleep(1)
+        except Exception: return
+
+def radio_list():
+    open_tab("WebRadio")
+    wait_node(("Fixture Red",))
+    capture("radio_list", require=("Fixture Red",))
+
+def radio_grid():
+    tap(("Kachelansicht", "Grid view"))
+    capture("radio_grid", require=("Fixture Blue", "Fixture Red"))
+    tap(("Listenansicht", "List view"))
+
+def station(name, label):
+    open_tab("WebRadio")
+    tap((label,), lambda x1,y1,x2,y2: x1 >= 590 and y1 >= 110)
+    wait_node((label,), lambda x1,y1,x2,y2: x2 <= 660, seconds=45)
+    time.sleep(3)
+    capture(name, require=(label,), region=lambda x1,y1,x2,y2: x2 <= 660,
+            note="Local MP3 and fixture logo; no physical FM or music account")
+
+def dialog():
+    open_tab("WebRadio")
+    tap(("Sender per URL hinzufügen", "Add station by URL"))
+    capture("radio_add_dialog", require=("Stream-, M3U- oder PLS-Adresse", "Stream URL", "Sender hinzufügen", "Radiosender hinzufügen"))
+    shell("input","keyevent","KEYCODE_BACK")
+
+def basic_tab(label, aliases, name, landmarks):
+    open_tab(label, aliases)
+    time.sleep(3)
+    capture(name, require=landmarks)
+
+server = None
+try:
+    shell("getprop","ro.build.version.sdk")
+    configure()
+    adb("install","-g",str(a.apk.resolve()),timeout=180)
+    shell("pm","clear",package)
+    server = fixture()
+    seed()
+    adb("logcat","-c")
+    start()
+    dismiss_initial()
+    scenario("empty_queue", lambda: capture("empty_queue", require=("Warteschlange", "Queue"), region=landscape_tab))
+    scenario("radio_list", radio_list)
+    scenario("radio_grid", radio_grid)
+    scenario("radio_red", lambda: station("radio_red", "Fixture Red"))
+    scenario("radio_blue", lambda: station("radio_blue", "Fixture Blue"))
+    scenario("radio_add_dialog", dialog)
+    scenario("library", lambda: basic_tab("Bibliothek", ("Library",), "library",
+             ("Playlists", "Alben", "Albums", "Songs", "Titel", "Künstler", "Artists")))
+    scenario("search", lambda: basic_tab("Suche", ("Search",), "search",
+             ("Suchen", "Search", "Suche", "Suche in YouTube Music")))
+    scenario("history", lambda: basic_tab("Hörverlauf", ("History",), "history",
+             ("Hörverlauf", "History", "Heute", "Today")))
+    scenario("home", lambda: basic_tab("Home", ("Startseite",), "home", ("Home", "Startseite")))
+    if a.version == "kmp":
+        scenario("vehicle_settings", lambda: basic_tab("Einstellungen", ("Settings",), "vehicle_settings", ("Dudu7-Oberfläche",)))
+    # Isolate preference changes by restarting the app, not by using hidden test UI.
+    seed(glass=0, blur=0, frost=True)
+    start()
+    dismiss_initial()
+    scenario("glass_zero", lambda: station("glass_zero", "Fixture Red"))
+    seed(glass=100, blur=24, frost=True)
+    start()
+    dismiss_initial()
+    scenario("glass_full", lambda: station("glass_full", "Fixture Red"))
+    seed(frost=False)
+    start()
+    dismiss_initial()
+    scenario("glass_off", lambda: station("glass_off", "Fixture Red"))
+    configure(portrait=True)
+    time.sleep(3)
+    scenario("portrait", lambda: capture("portrait", require=("WebRadio", "Warteschlange", "Queue"), portrait=True))
+except Exception as e:
+    results["fatal"] = {"status":"failed","error":str(e)}
+    traceback.print_exc()
+finally:
+    (out / "result.json").write_text(json.dumps({"version": a.version, "package": package, "scenarios":results}, indent=2))
+    with contextlib.suppress(Exception):
+        (out / "logcat.txt").write_bytes(adb("logcat","-d","-v","threadtime"))
+        (out / "display.txt").write_text(shell("wm","size") + "\n" + shell("wm","density"))
+        (out / "activities.txt").write_text(shell("dumpsys","activity","activities"))
+    if server: server.shutdown()
+    # Do not let a screenshot of a failed target silently count as a pass.
+    if not results or any(r["status"] != "captured" for r in results.values()):
+        raise SystemExit(1)
