@@ -95,7 +95,7 @@ jobs:
           fi
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
           "$tools/aapt" dump badging "$apk" > "$GITHUB_WORKSPACE/test-apk/badging.txt"
-          cat "$GITHUB_WORKSPACE/test-apk/badging.txt" | head -n 4
+          sed -n '1,4p' "$GITHUB_WORKSPACE/test-apk/badging.txt"
           ./gradlew --stop || true
           find . -type d -name build -prune -exec rm -rf {} +
       - name: Prepare visual fixture and enable KVM

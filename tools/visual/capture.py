@@ -41,7 +41,7 @@ def seed_file(name, data):
     assert re.fullmatch(r"[a-zA-Z0-9_./-]+", name) and ".." not in name
     directory = name.rsplit("/", 1)[0]
     shell("run-as", package, "mkdir", "-p", directory)
-    adb("exec-in", "run-as", package, "sh", "-c", f"cat > {name}", data=data)
+    adb("exec-in", f"run-as {package} sh -c 'cat > {name}'", data=data)
     assert int(shell("run-as", package, "wc", "-c", name).split()[0]) == len(data)
 
 def prefs(name, values):
@@ -110,7 +110,7 @@ def seed(glass=55, blur=12, frost=True, grid=False):
                     queueEditLock=False, webRadioViewType="GRID" if grid else "LIST")
     shell("am", "force-stop", package)
     if a.version == "legacy":
-        seed_file("files/datastore/settings.preferences_pb", datastore({**settings, "playerBackgroundStyle": "BLUR", "darkMode": "ON"}))
+        seed_file("files/datastore/settings.preferences_pb", datastore({**settings, "playerBackgroundStyle": "BLUR"}))
     else:
         prefs("metrolist_onboarding", {"completed_v1": True})
         prefs("dudu7_vehicle_ui", {**settings, "legacyImported": True})
@@ -182,9 +182,18 @@ def open_tab(label, aliases=()):
     for attempt in range(3):
         try:
             tap((label, *aliases), landscape_tab)
-            # Verify selected tab if semantics are exported; otherwise assert a distinct
-            # screen landmark at the call site. A screenshot alone is not success.
-            return
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                _, root = xml()
+                parents = {child: parent for parent in root.iter() for child in parent}
+                for n in nodes(root, (label, *aliases), landscape_tab):
+                    current = n
+                    for _ in range(4):
+                        if current.get("selected") == "true": return
+                        current = parents.get(current)
+                        if current is None: break
+                time.sleep(1)
+            raise AssertionError(f"Tab not reported selected after tap: {label}")
         except AssertionError:
             shell("input", "swipe", "1190", "82", "690", "82", "400")
     raise AssertionError(f"Tab not accessible: {label}")
@@ -264,7 +273,7 @@ try:
     adb("logcat","-c")
     start()
     dismiss_initial()
-    scenario("empty_queue", lambda: capture("empty_queue", require=("Warteschlange", "Queue"), region=landscape_tab))
+    scenario("empty_queue", lambda: (open_tab("Warteschlange", ("Queue",)), capture("empty_queue", require=("Warteschlange", "Queue"), region=landscape_tab)))
     scenario("radio_list", radio_list)
     scenario("radio_grid", radio_grid)
     scenario("radio_red", lambda: station("radio_red", "Fixture Red"))
