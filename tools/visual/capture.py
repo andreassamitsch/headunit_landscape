@@ -142,8 +142,29 @@ def assert_display(portrait=False):
     raise AssertionError(f"Display geometry {actual}, expected {expected}; refusing off-screen input")
 
 def focus():
-    lines = shell("dumpsys", "window", "windows").splitlines()
-    return next((line.strip() for line in lines if "mCurrentFocus=" in line), "")
+    # API 33's "dumpsys window windows" omits mCurrentFocus. The actual
+    # failed-run dumps contain it in "dumpsys activity activities".
+    lines = shell("dumpsys", "activity", "activities").splitlines()
+    for key in ("mCurrentFocus=", "topResumedActivity=", "mResumedActivity="):
+        matches = [line.strip() for line in lines if key in line]
+        if matches:
+            return matches[0]
+    return "No current focus or resumed activity reported"
+
+def app_focused():
+    return re.search(r"(?<![\w.])" + re.escape(package) + r"/", focus()) is not None
+
+def wait_for_focus(seconds=25):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if app_focused():
+            _, root = xml()
+            # Verify the active accessibility window belongs to the test APK.
+            first = next(root.iter("node"), None)
+            if first is not None and first.get("package") == package:
+                return
+        time.sleep(1)
+    raise AssertionError(f"Test app not focused after launch: {focus()}")
 
 def start():
     launch = shell("am", "start", "-W", "-n", f"{package}/{activity}")
@@ -152,12 +173,13 @@ def start():
     time.sleep(8)
     dismiss_initial()
     assert_display()
-    if package not in focus():
-        raise AssertionError(f"Test app not focused after launch: {focus()}")
+    wait_for_focus()
     # Record actual startup UI before sending any navigation gesture.
-    (out / "launch.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    # Preserve each startup rather than overwriting the first evidence.
+    launch_index = len(list(out.glob("launch-*.png")))
+    (out / f"launch-{launch_index}.png").write_bytes(adb("exec-out", "screencap", "-p"))
     data, _ = xml()
-    (out / "launch.xml").write_bytes(data)
+    (out / f"launch-{launch_index}.xml").write_bytes(data)
 
 def configure(portrait=False):
     shell("input", "keyevent", "KEYCODE_WAKEUP", check=False)
@@ -222,11 +244,16 @@ def landscape_tab(x1,y1,x2,y2):
 
 def open_tab(label, aliases=()):
     assert_display()
-    if package not in focus():
+    if not app_focused():
         raise AssertionError(f"Cannot navigate {label}: app not focused: {focus()}")
-    for attempt in range(3):
+    for attempt in range(5):
         try:
-            tap((label, *aliases), landscape_tab)
+            # Search the current strip, then both ends of the horizontally
+            # scrollable strip. Legacy Home and KMP Settings may be clipped.
+            n = wait_node((label, *aliases), landscape_tab, seconds=4)
+            x1,y1,x2,y2 = bounds(n)
+            shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+            time.sleep(1.5)
             deadline = time.monotonic() + 15
             while time.monotonic() < deadline:
                 _, root = xml()
@@ -242,10 +269,11 @@ def open_tab(label, aliases=()):
         except AssertionError as e:
             # Never swipe against a launcher, dialog or portrait display.
             assert_display()
-            if package not in focus():
+            if not app_focused():
                 raise AssertionError(f"Lost app focus while navigating {label}: {focus()}") from e
-            if attempt < 2:
-                shell("input", "swipe", "1190", "82", "690", "82", "400")
+            if attempt < 4:
+                left, right = ("1190", "690") if attempt in (0, 3) else ("690", "1190")
+                shell("input", "swipe", left, "82", right, "82", "400")
             else:
                 raise AssertionError(f"Tab not accessible: {label}: {e}") from e
 
@@ -258,8 +286,9 @@ def capture(name, *, require=(), region=None, portrait=False, note=""):
         assert im.size == expected, f"wrong screenshot resolution {im.size}, expected {expected}"
     data, root = xml()
     (out / (name + ".xml")).write_bytes(data)
-    if not any(n.get("package") == package for n in root.iter("node")):
-        raise AssertionError("Foreground isn't test app")
+    first = next(root.iter("node"), None)
+    if first is None or first.get("package") != package or not app_focused():
+        raise AssertionError(f"Foreground isn't test app: {focus()}")
     if require and not list(nodes(root, require, region)):
         raise AssertionError(f"{name}: required landmark missing: {require}")
     results[name] = {"status": "captured", "note": note, "landmark": list(require)}
@@ -358,6 +387,7 @@ try:
     scenario("glass_off", lambda: station("glass_off", "Fixture Red"))
     configure(portrait=True)
     time.sleep(3)
+    wait_for_focus()
     scenario("portrait", lambda: capture("portrait", require=("WebRadio", "Warteschlange", "Queue"), portrait=True))
 except Exception as e:
     results["fatal"] = {"status":"failed","error":str(e)}
