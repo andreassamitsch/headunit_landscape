@@ -51,11 +51,13 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -617,6 +619,8 @@ private fun RadioStationRow(
     dragHandle: @Composable () -> Unit = {},
     onLogoResolved: (RadioStation) -> Unit = {},
 ) {
+    val ink = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else LocalContentColor.current
+    CompositionLocalProvider(LocalContentColor provides ink) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier =
@@ -631,7 +635,7 @@ private fun RadioStationRow(
         RadioStationArtwork(station, 54, Modifier, onLogoResolved)
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             StationTitle(station, isActive, isPlaying)
-            StationDetails(station)
+            StationDetails(station, isActive = isActive)
         }
         if (isSaved) {
             RadioStationActionMenu(onEdit = onEdit, onDelete = onDelete)
@@ -641,6 +645,7 @@ private fun RadioStationRow(
                 Icon(painterResource(R.drawable.dudu7_add_circle), contentDescription = "Speichern")
             }
         }
+    }
     }
 }
 
@@ -658,6 +663,8 @@ private fun RadioStationCard(
     dragHandle: @Composable () -> Unit = {},
     onLogoResolved: (RadioStation) -> Unit = {},
 ) {
+    val ink = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else LocalContentColor.current
+    CompositionLocalProvider(LocalContentColor provides ink) {
     Box(
         modifier =
             Modifier
@@ -700,7 +707,7 @@ private fun RadioStationCard(
                     if (isPlaying) "● LÄUFT" else "PAUSIERT",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = ink,
                 )
             } else {
                 StationDetails(station, compact = true)
@@ -724,6 +731,7 @@ private fun RadioStationCard(
                 dragHandle()
             }
         }
+    }
     }
 }
 
@@ -840,7 +848,7 @@ private fun StationTitle(station: RadioStation, isActive: Boolean, isPlaying: Bo
                 if (isPlaying) "● LÄUFT" else "PAUSIERT",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
                 maxLines = 1,
             )
         }
@@ -848,7 +856,7 @@ private fun StationTitle(station: RadioStation, isActive: Boolean, isPlaying: Bo
 }
 
 @Composable
-private fun StationDetails(station: RadioStation, compact: Boolean = false) {
+private fun StationDetails(station: RadioStation, compact: Boolean = false, isActive: Boolean = false) {
     val details =
         listOfNotNull(
             station.country.takeIf { it.isNotBlank() },
@@ -859,7 +867,7 @@ private fun StationDetails(station: RadioStation, compact: Boolean = false) {
         Text(
             details,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
