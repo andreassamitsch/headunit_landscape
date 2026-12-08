@@ -159,6 +159,21 @@ def focus():
 def app_focused():
     return re.search(r"(?<![\w.])" + re.escape(package) + r"/", focus()) is not None
 
+def popup_focused(root):
+    # Compose PopupWindow has no package in its window title (verified in
+    # run 48017010317). Require both an app-owned accessibility tree and
+    # the exact tested package as resumed activity. No general focus bypass.
+    first = next(root.iter("node"), None)
+    if first is None or first.get("package") != package:
+        return False
+    if any(n.get("package") != package for n in root.iter("node")):
+        return False
+    if not re.fullmatch(r"mCurrentFocus=Window\{[^}]* u0 Pop-Up Window\}", focus()):
+        return False
+    activities = shell("dumpsys", "activity", "activities").splitlines()
+    return any(re.search(r"(?<![\w.])" + re.escape(package) + r"/", line)
+               for line in activities if "topResumedActivity=" in line or "mResumedActivity=" in line)
+
 def wait_for_focus(seconds=25):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -171,14 +186,41 @@ def wait_for_focus(seconds=25):
         time.sleep(1)
     raise AssertionError(f"Test app not focused after launch: {focus()}")
 
+def recover_systemui_anr(attempt):
+    # Confirm the exact OS dialog from run 48014933591. Never dismiss an
+    # ANR/crash belonging to the tested app or mark it as a valid screen.
+    if "Application Not Responding: com.android.systemui" not in focus():
+        return False
+    data, root = xml()
+    wait = next((n for n in root.iter("node")
+                 if n.get("package") == "android" and n.get("resource-id") == "android:id/aerr_wait"), None)
+    if wait is None:
+        return False
+    index = len(list(out.glob("systemui-anr-*.xml")))
+    (out / f"systemui-anr-{index}.xml").write_bytes(data)
+    (out / f"systemui-anr-{index}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    x1,y1,x2,y2 = bounds(wait)
+    if x2 <= x1 or y2 <= y1:
+        return False
+    shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+    print(f"SystemUI ANR: Wait selected; bounded retry {attempt+1}/2", flush=True)
+    time.sleep(20)
+    return True
+
 def start():
-    launch = shell("am", "start", "-W", "-n", f"{package}/{activity}")
-    with (out / "launch.log").open("a") as log:
-        log.write(launch + "\n")
-    time.sleep(8)
-    dismiss_initial()
-    assert_display()
-    wait_for_focus()
+    for attempt in range(3):
+        launch = shell("am", "start", "-W", "-n", f"{package}/{activity}")
+        with (out / "launch.log").open("a") as log:
+            log.write(launch + "\n")
+        time.sleep(8)
+        dismiss_initial()
+        assert_display()
+        try:
+            wait_for_focus()
+            break
+        except AssertionError:
+            if attempt >= 2 or not recover_systemui_anr(attempt):
+                raise
     # Record actual startup UI before sending any navigation gesture.
     # Preserve each startup rather than overwriting the first evidence.
     launch_index = len(list(out.glob("launch-*.png")))
@@ -282,7 +324,7 @@ def open_tab(label, aliases=()):
             else:
                 raise AssertionError(f"Tab not accessible: {label}: {e}") from e
 
-def capture(name, *, require=(), region=None, portrait=False, note=""):
+def capture(name, *, require=(), region=None, portrait=False, note="", popup=False):
     data = adb("exec-out", "screencap", "-p")
     path = out / (name + ".png")
     path.write_bytes(data)
@@ -292,7 +334,7 @@ def capture(name, *, require=(), region=None, portrait=False, note=""):
     data, root = xml()
     (out / (name + ".xml")).write_bytes(data)
     first = next(root.iter("node"), None)
-    if first is None or first.get("package") != package or not app_focused():
+    if first is None or first.get("package") != package or not (app_focused() or (popup and popup_focused(root))):
         raise AssertionError(f"Foreground isn't test app: {focus()}")
     if require and not list(nodes(root, require, region)):
         raise AssertionError(f"{name}: required landmark missing: {require}")
@@ -350,11 +392,59 @@ def station(name, label):
             count = sum(max(abs(a-b) for a,b in zip(pixel,color)) <= 12 for pixel in pixels)
             assert count >= 1500, f"{name}: fixture artwork color {color} not visible in player ({count} pixels)"
 
-def dialog():
+def dialog(name="radio_add_dialog"):
     open_tab("WebRadio")
     tap(("Sender per URL hinzufügen", "Add station by URL"))
-    capture("radio_add_dialog", require=("Stream-, M3U- oder PLS-Adresse", "Stream URL", "Sender hinzufügen", "Radiosender hinzufügen"))
-    shell("input","keyevent","KEYCODE_BACK")
+    try:
+        capture(name, require=("Radiosender hinzufügen", "Sender hinzufügen"))
+    finally:
+        shell("input","keyevent","KEYCODE_BACK")
+        time.sleep(1.5)
+
+def radio_popup(name, action=None):
+    open_tab("WebRadio")
+    tap(("Senderaktionen",), lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 180)
+    try:
+        # A popup must be the actual foreground accessibility window.
+        wait_node(("Bearbeiten",))
+        if action is None:
+            capture(name, require=("Bearbeiten",), popup=True)
+            _, root = xml()
+            assert list(nodes(root, ("Löschen",))), "Radio actions menu missing delete item"
+        else:
+            tap((action,))
+            heading = "Radiosender bearbeiten" if action == "Bearbeiten" else "Radiosender löschen?"
+            wait_node((heading,))
+            capture(name, require=(heading,))
+    finally:
+        # Never save or delete test stations; also recover after failed captures.
+        shell("input", "keyevent", "KEYCODE_BACK")
+        time.sleep(1.5)
+
+def library_liked(name):
+    open_tab("Bibliothek", ("Library",))
+    tap(("Liked", "Songs, die ich mag", "Favorite songs"), lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 150)
+    time.sleep(3)
+    # Verify a detail page (not just the parent tab or the library card).
+    data, root = xml()
+    chips = list(nodes(root, ("Playlists, chip", "Playlists", "Tracks, chip"),
+                       lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 110 and y2 < 300))
+    if chips:
+        raise AssertionError("Library filter row still visible; liked detail not confirmed")
+    capture(name, require=("Liked", "Songs, die ich mag", "Favorite songs", "Liked songs"),
+            region=lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 110)
+
+def glass_subviews(state):
+    scenario(f"glass_{state}_radio_add", lambda: dialog(f"glass_{state}_radio_add"))
+    for suffix, action in (("menu", None), ("edit", "Bearbeiten"), ("delete", "Löschen")):
+        name = f"glass_{state}_radio_{suffix}"
+        scenario(name, lambda n=name, a=action: radio_popup(n, a))
+    scenario(f"glass_{state}_liked", lambda: library_liked(f"glass_{state}_liked"))
+    scenario(f"glass_{state}_history", lambda: basic_tab("Hörverlauf", ("History",), f"glass_{state}_history",
+             ("Local", "Listening history", "Hörverlauf", "History", "No play history yet")))
+    if a.version == "kmp":
+        scenario(f"glass_{state}_settings", lambda: basic_tab("Einstellungen", ("Settings",),
+                 f"glass_{state}_settings", ("Dudu7-Oberfläche",)))
 
 def empty_queue():
     open_tab("Warteschlange", ("Queue",))
@@ -404,12 +494,26 @@ try:
     seed(glass=0, blur=0, frost=True)
     start()
     scenario("glass_zero", lambda: station("glass_zero", "Fixture Red"))
+    glass_subviews("zero")
+    seed(glass=55, blur=12, frost=True)
+    start()
+    scenario("glass_mid", lambda: station("glass_mid", "Fixture Red"))
+    glass_subviews("mid")
+    # Keep tint at zero but change only blur: this isolates actual blur from opacity.
+    seed(glass=0, blur=24, frost=True)
+    start()
+    scenario("glass_blur_only", lambda: station("glass_blur_only", "Fixture Red"))
+    scenario("glass_blur_only_radio_menu", lambda: radio_popup("glass_blur_only_radio_menu"))
+    scenario("glass_blur_only_radio_edit", lambda: radio_popup("glass_blur_only_radio_edit", "Bearbeiten"))
     seed(glass=100, blur=24, frost=True)
     start()
     scenario("glass_full", lambda: station("glass_full", "Fixture Red"))
+    glass_subviews("full")
     seed(frost=False)
     start()
     scenario("glass_off", lambda: station("glass_off", "Fixture Red"))
+    glass_subviews("off")
+    open_tab("WebRadio")
     configure(portrait=True)
     time.sleep(3)
     wait_for_focus()
