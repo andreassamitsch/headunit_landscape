@@ -119,9 +119,17 @@ def seed(glass=55, blur=12, frost=True, grid=False):
         prefs("metrolist_onboarding", {"completed_v1": True})
         prefs("dudu7_vehicle_ui", {**settings, "legacyImported": True})
     prefs("dudu7_vehicle_pane", {"last_main_tab_route": "vehicle_queue"})
+    # Match the app's normal persisted-logo cache format, so the visual
+    # fixture does not depend on either version's remote image fetcher.
+    # Radio audio still uses the identical local HTTP fixture in both APKs.
+    logo_root = shell("run-as", package, "pwd")
+    if not logo_root.startswith("/data/"):
+        raise AssertionError(f"Unexpected private app directory: {logo_root}")
+    for name in ("red", "blue"):
+        seed_file(f"files/radio_logos/visual-{name}.png", (out / "fixture" / f"{name}.png").read_bytes())
     stations = [dict(uuid=f"visual-{name}", name=f"Fixture {name.title()}",
                      streamUrl=f"http://127.0.0.1:{port}/fixture.mp3?station={name}",
-                     favicon=f"http://127.0.0.1:{port}/{name}.png", manualFavicon=True,
+                     favicon=f"file://{logo_root}/files/radio_logos/visual-{name}.png", manualFavicon=True,
                      country="Austria", language="de", tags="Test", codec="MP3", bitrate=96)
                 for name in ("red", "blue")]
     prefs("metrolist_webradio", {"stations": json.dumps(stations)})
@@ -318,6 +326,34 @@ def dismiss_initial():
             time.sleep(1)
         except Exception: return
 
+def empty_queue():
+    open_tab("Warteschlange", ("Queue",))
+    capture("empty_queue", require=("Warteschlange", "Queue"), region=landscape_tab)
+    _, root = xml()
+    left = lambda x1,y1,x2,y2: x2 <= 660
+    for label in ("Noch keine Wiedergabe", "Songs, die ich mag", "Musik suchen", "Mediathek öffnen"):
+        assert list(nodes(root, (label,), left)), f"Missing empty-player action: {label}"
+    title = next(nodes(root, ("Noch keine Wiedergabe",), left))
+    assert 340 <= bounds(title)[1] <= 470, f"Empty player title not in legacy lower area: {bounds(title)}"
+    forbidden = ("Keine Wiedergabe", "Vorheriger Titel", "Nächster Titel", "Wiedergabe", "Play", "Previous", "Next")
+    assert not list(nodes(root, forbidden, left)), "Transport controls visible in empty player"
+
+def artwork_visible(label, seconds=25):
+    # The fixture has two saturated colored shapes, unlike any dark
+    # fallback background. Check the artwork itself, not just station text.
+    import io
+    expected = ((151,31,53),(247,183,107)) if label.endswith("Red") else ((22,71,149),(99,217,232))
+    deadline = time.monotonic() + seconds
+    fraction = 0.0
+    while time.monotonic() < deadline:
+        with Image.open(io.BytesIO(adb("exec-out", "screencap", "-p"))) as im:
+            pixels = list(im.convert("RGB").crop((100, 100, 540, 430)).resize((88, 66)).getdata())
+        fraction = sum(any(max(abs(v-c) for v,c in zip(px,color)) < 36 for color in expected) for px in pixels) / len(pixels)
+        if fraction >= 0.40:
+            return fraction
+        time.sleep(2)
+    raise AssertionError(f"Expected {label} artwork missing from player (matching pixels {fraction:.1%})")
+
 def radio_list():
     open_tab("WebRadio")
     wait_node(("Fixture Red",))
@@ -332,9 +368,9 @@ def station(name, label):
     open_tab("WebRadio")
     tap((label,), lambda x1,y1,x2,y2: x1 >= 590 and y1 >= 110)
     wait_node((label,), lambda x1,y1,x2,y2: x2 <= 660, seconds=45)
-    time.sleep(3)
+    fraction = artwork_visible(label)
     capture(name, require=(label,), region=lambda x1,y1,x2,y2: x2 <= 660,
-            note="Local MP3 and fixture logo; no physical FM or music account")
+            note=f"Local MP3 and cached fixture logo ({fraction:.0%} matching pixels); no physical FM or music account")
 
 def dialog():
     open_tab("WebRadio")
@@ -360,14 +396,15 @@ try:
     seed()
     adb("logcat","-c")
     start()
-    scenario("empty_queue", lambda: (open_tab("Warteschlange", ("Queue",)), capture("empty_queue", require=("Warteschlange", "Queue"), region=landscape_tab)))
+    scenario("empty_queue", empty_queue)
     scenario("radio_list", radio_list)
     scenario("radio_grid", radio_grid)
     scenario("radio_red", lambda: station("radio_red", "Fixture Red"))
     scenario("radio_blue", lambda: station("radio_blue", "Fixture Blue"))
     scenario("radio_add_dialog", dialog)
     scenario("library", lambda: basic_tab("Bibliothek", ("Library",), "library",
-             ("Playlists", "Alben", "Albums", "Songs", "Titel", "Künstler", "Artists")))
+             ("Playlists", "Alben", "Albums", "Songs", "Titel", "Künstler", "Artists",
+              "Tracks, chip", "Playlists, chip", "Artists, chip", "Albums, chip")))
     scenario("search", lambda: basic_tab("Suche", ("Search",), "search",
              ("Suchen", "Search", "Suche", "Suche in YouTube Music")))
     scenario("history", lambda: basic_tab("Hörverlauf", ("History",), "history",

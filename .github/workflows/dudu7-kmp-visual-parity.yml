@@ -1,7 +1,7 @@
 name: Dudu7 KMP visual parity
 on:
   push:
-    branches: [feature/kmp-visual-parity-244]
+    branches: [feature/kmp-visual-parity-244, feature/kmp-empty-player-246]
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,7 +45,7 @@ jobs:
           packages: platform-tools
       - uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/feature/kmp-visual-parity-244' }}
+          cache-read-only: ${{ github.event_name != 'push' || (github.ref != 'refs/heads/feature/kmp-visual-parity-244' && github.ref != 'refs/heads/feature/kmp-empty-player-246') }}
       - name: Prepare visual fixture and enable KVM
         shell: bash
         run: |
