@@ -171,14 +171,41 @@ def wait_for_focus(seconds=25):
         time.sleep(1)
     raise AssertionError(f"Test app not focused after launch: {focus()}")
 
+def recover_systemui_anr(attempt):
+    # Confirm the exact OS dialog from run 48014933591. Never dismiss an
+    # ANR/crash belonging to the tested app or mark it as a valid screen.
+    if "Application Not Responding: com.android.systemui" not in focus():
+        return False
+    data, root = xml()
+    wait = next((n for n in root.iter("node")
+                 if n.get("package") == "android" and n.get("resource-id") == "android:id/aerr_wait"), None)
+    if wait is None:
+        return False
+    index = len(list(out.glob("systemui-anr-*.xml")))
+    (out / f"systemui-anr-{index}.xml").write_bytes(data)
+    (out / f"systemui-anr-{index}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    x1,y1,x2,y2 = bounds(wait)
+    if x2 <= x1 or y2 <= y1:
+        return False
+    shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+    print(f"SystemUI ANR: Wait selected; bounded retry {attempt+1}/2", flush=True)
+    time.sleep(20)
+    return True
+
 def start():
-    launch = shell("am", "start", "-W", "-n", f"{package}/{activity}")
-    with (out / "launch.log").open("a") as log:
-        log.write(launch + "\n")
-    time.sleep(8)
-    dismiss_initial()
-    assert_display()
-    wait_for_focus()
+    for attempt in range(3):
+        launch = shell("am", "start", "-W", "-n", f"{package}/{activity}")
+        with (out / "launch.log").open("a") as log:
+            log.write(launch + "\n")
+        time.sleep(8)
+        dismiss_initial()
+        assert_display()
+        try:
+            wait_for_focus()
+            break
+        except AssertionError:
+            if attempt >= 2 or not recover_systemui_anr(attempt):
+                raise
     # Record actual startup UI before sending any navigation gesture.
     # Preserve each startup rather than overwriting the first evidence.
     launch_index = len(list(out.glob("launch-*.png")))
