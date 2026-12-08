@@ -10,6 +10,10 @@ old, new, out = map(Path, sys.argv[1:])
 out.mkdir(parents=True, exist_ok=True)
 required = ["empty_queue","radio_list","radio_grid","radio_red","radio_blue","radio_add_dialog",
             "library","search","history","home","glass_zero","glass_full","glass_off","portrait"]
+glass_states = ("zero", "full", "off")
+required += [f"glass_{state}_{area}" for state in glass_states
+             for area in ("radio_menu", "radio_edit", "radio_delete", "liked", "history")]
+kmp_only = ["vehicle_settings"] + [f"glass_{state}_settings" for state in glass_states]
 def load(folder):
     f = folder / "result.json"
     return json.loads(f.read_text())["scenarios"] if f.is_file() else {}
@@ -41,10 +45,35 @@ for name in required:
     else:
         missing.append(name)
     report.append(f"| {name} | {ls} | {rs} | {metric} |")
-report += ["","## KMP-only deliberate change: settings tab",f"Status: {right.get('vehicle_settings',{}).get('status','missing')}.",
+report += ["","## KMP-only deliberate change: settings tab"]
+for name in kmp_only:
+    status = right.get(name,{}).get("status","missing")
+    report.append(f"- {name}: {status}")
+    if status != "captured" or not (new/(name+".png")).is_file():
+        missing.append(name)
+# Show the same screen in each state side by side for manual glass review.
+# Differences in RGB alone are not proof of actual blur or readability.
+report += ["", "## Glass state triptychs (manual review required)"]
+for version, folder, records in (("legacy",old,left),("kmp",new,right)):
+    areas = ["radio_menu","radio_edit","radio_delete","liked","history"]
+    if version == "kmp": areas.append("settings")
+    for area in areas:
+        names = [f"glass_{state}_{area}" for state in glass_states]
+        if not all(records.get(n,{}).get("status") == "captured" and (folder/(n+".png")).is_file() for n in names):
+            continue
+        images = [Image.open(folder/(n+".png")).convert("RGB") for n in names]
+        w,h = images[0].size
+        panel = Image.new("RGB",(3*w,h+32),"#151515")
+        draw = ImageDraw.Draw(panel)
+        for i,(state,im) in enumerate(zip(glass_states,images)):
+            draw.text((i*w+8,8),f"{version}: glass {state}",fill="white")
+            panel.paste(im,(i*w,32))
+        filename = f"{version}-{area}-glass-states.png"
+        panel.save(out/filename)
+        report.append(f"- {filename}")
+report += [
            "", "## Not covered by this first pass", "Real FM/FYT/RDS, physical input and GPU-specific behavior; authenticated YTM songs, populated music queue and playlists, lyrics/video and deep navigation need additional deterministic fixtures and assertions. No release approval.",
-           "", "## Required evidence missing", ", ".join(missing) if missing else "None for this initial scope. Manual visual review of all matched pairs remains required."]
-if right.get("vehicle_settings",{}).get("status") != "captured": missing.append("vehicle_settings")
+           "", "## Required evidence missing", ", ".join(missing) if missing else "None for this expanded capture scope. Manual visual review of all matched pairs and glass state triptychs remains required."]
 body="\n".join(report)+"\n"
 (out/"report.md").write_text(body)
 if os.getenv("GITHUB_STEP_SUMMARY"):
