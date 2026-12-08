@@ -1,11 +1,14 @@
 name: Dudu7 visual evidence inspection
 on:
+  push:
+    branches: [feature/kmp-integrated-parity]
+    paths: ['.github/workflows/dudu7-visual-evidence.yml']
   workflow_dispatch:
     inputs:
       run_id:
         description: Visual parity run ID to inspect
         required: true
-        default: '48141439297'
+        default: '48152238009'
 permissions:
   contents: read
   actions: read
@@ -15,9 +18,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v6
         with:
-          run-id: ${{ inputs.run_id }}
+          run-id: ${{ inputs.run_id || '48152238009' }}
           github-token: ${{ github.token }}
-          pattern: visual-*-${{ inputs.run_id }}
+          pattern: visual-*-${{ inputs.run_id || '48152238009' }}
           path: evidence
       - name: Print failed accessibility trees
         run: |
