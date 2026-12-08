@@ -467,6 +467,20 @@ def library_liked(name):
     capture(name, require=("Liked", "Songs, die ich mag", "Favorite songs", "Liked songs"),
             region=lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 110)
 
+def sleep_timer(name):
+    open_tab("Einstellungen", ("Settings",))
+    before = popup_snapshot_count()
+    tap(("Sleep-Timer",))
+    try:
+        wait_node(("Sleep-Timer", "Sleep timer", "Sleeptimer", "Schlaf-Timer"))
+        require_popup_snapshot(name, before)
+        capture(name, require=("Sleep-Timer", "Sleep timer", "Sleeptimer", "Schlaf-Timer"))
+        if name.startswith(("glass_zero_", "glass_off_")):
+            assert popup_snapshot_count() == before, "Blur drawn with glass or blur disabled"
+    finally:
+        shell("input", "keyevent", "KEYCODE_BACK")
+        time.sleep(1.5)
+
 def glass_subviews(state):
     scenario(f"glass_{state}_radio_add", lambda: dialog(f"glass_{state}_radio_add"))
     for suffix, action in (("menu", None), ("edit", "Bearbeiten"), ("delete", "Löschen")):
@@ -476,6 +490,7 @@ def glass_subviews(state):
     scenario(f"glass_{state}_history", lambda: basic_tab("Hörverlauf", ("History",), f"glass_{state}_history",
              ("Local", "Listening history", "Hörverlauf", "History", "No play history yet")))
     if a.version == "kmp":
+        scenario(f"glass_{state}_sleep_timer", lambda: sleep_timer(f"glass_{state}_sleep_timer"))
         scenario(f"glass_{state}_settings", lambda: basic_tab("Einstellungen", ("Settings",),
                  f"glass_{state}_settings", ("Dudu7-Oberfläche",)))
 
