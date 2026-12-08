@@ -406,7 +406,7 @@ def station(name, label):
 def popup_snapshot_count():
     if a.version != "kmp":
         return 0
-    return adb("logcat", "-d", "-s", "Dudu7PopupGlass:D").decode(errors="replace").count("Snapshot ready; blurDp=")
+    return adb("logcat", "-d", "-s", "Dudu7PopupGlass:D").decode(errors="replace").count("Backdrop drawn; blurDp=")
 
 def require_popup_snapshot(name, before):
     if a.version != "kmp" or name.startswith(("glass_zero_", "glass_off_")):
