@@ -16,7 +16,8 @@ def insert(db, table, values):
     db.execute(f'INSERT OR REPLACE INTO "{table}" ({names}) VALUES ({",".join("?" for _ in keys)})',
                [values[key] for key in keys])
 
-def populate(path, package):
+def populate(path, package, audio_size):
+    assert audio_size > 0
     with sqlite3.connect(path) as db:
         db.execute("PRAGMA foreign_keys=ON")
         version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -43,6 +44,14 @@ def populate(path, package):
                                     albumId=ALBUM_ID, albumName="Visual Fixture Album",
                                     liked=1, likedDate=STAMP+index, totalPlayTime=0,
                                     inLibrary=STAMP+index, isLocal=1))
+            if version == 69:
+                insert(db, "cached_audio", dict(songId=song_id,
+                       title=f"Visual Fixture Track {index+1}", artist="Visual Fixture Artist",
+                       album="Visual Fixture Album", thumbnailUrl=red if index % 2 == 0 else blue,
+                       filePath=f"/data/user/0/{package}/files/downloads/{song_id}.mp3",
+                       mimeType="audio/mpeg", fileSize=audio_size, cachedAt=STAMP,
+                       lastAccessedAt=STAMP, cacheLocation="DOWNLOAD_INTERNAL", kind="DOWNLOAD"))
+                db.execute("UPDATE song SET isDownloaded=1, dateDownload=? WHERE id=?", (STAMP, song_id))
             insert(db, "song_artist_map", dict(songId=song_id, artistId=ARTIST_ID, position=0))
             insert(db, "song_album_map", {"songId": song_id, "albumId": ALBUM_ID, "index": index})
             insert(db, "playlist_song_map", dict(id=8100+index, playlistId=PLAYLIST_ID,
@@ -50,6 +59,8 @@ def populate(path, package):
             insert(db, "lyrics", dict(id=song_id,
                                      lyrics="[00:00.00] Visual fixture line one\\n[00:04.00] Visual fixture line two",
                                      provider="Unknown"))
+        if version == 69:
+            assert db.execute("SELECT COUNT(*) FROM cached_audio WHERE songId LIKE 'visual0000%'").fetchone()[0] == 3
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         assert db.execute("SELECT COUNT(*) FROM playlist_song_map WHERE playlistId=?", (PLAYLIST_ID,)).fetchone()[0] == 3
