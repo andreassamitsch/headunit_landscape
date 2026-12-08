@@ -13,7 +13,7 @@ required = ["empty_queue","radio_list","radio_grid","radio_red","radio_blue","ra
 glass_states = ("zero", "mid", "full", "off")
 required += [f"glass_{state}_{area}" for state in glass_states
              for area in ("radio_add", "radio_menu", "radio_edit", "radio_delete", "liked", "history")]
-required += ["music_playlist", "music_album", "music_artist"]
+required += ["music_playlist", "music_album", "music_artist", "music_player", "music_queue", "music_skip", "music_lyrics", "music_cover_return"]
 required += ["radio_red_active_grid", "radio_blue_active_grid", "glass_mid", "glass_blur_only", "glass_blur_only_radio_menu", "glass_blur_only_radio_edit"]
 kmp_only = ["vehicle_settings"] + [f"glass_{state}_{area}" for state in glass_states for area in ("settings", "sleep_timer", "liked_menu")]
 def load(folder):
@@ -47,6 +47,12 @@ for name in required:
     else:
         missing.append(name)
     report.append(f"| {name} | {ls} | {rs} | {metric} |")
+for version, folder in (("legacy", old), ("kmp", new)):
+    for name in ("music_player", "music_skip"):
+        evidence = folder / (name + "-playback.json")
+        samples = [v for v in json.loads(evidence.read_text()) if v is not None] if evidence.is_file() else []
+        if len(samples) < 2 or max(samples[1:]) < samples[0] + 500:
+            missing.append(f"{version}:{name} advancing playback")
 report += ["","## KMP-only capture paths: settings, sleep timer and collection menu"]
 for name in kmp_only:
     status = right.get(name,{}).get("status","missing")
@@ -90,7 +96,7 @@ for version, folder, records in (("legacy",old,left),("kmp",new,right)):
         panel.save(out/filename)
         report.append(f"- {filename}")
 report += [
-           "", "## Not covered by this first pass", "Real FM/FYT/RDS, physical input and GPU-specific behavior; authenticated YTM songs, populated playback queue, lyrics/video and playback-dependent navigation need additional deterministic fixtures and assertions. The local metadata fixture covers playlist, album and artist detail only. No release approval.",
+           "", "## Not covered by this first pass", "Real FM/FYT/RDS, physical input and GPU-specific behavior; Authenticated YTM playback, real video stream resolution/long-press switching and hardware FM remain outside this offline fixture. The legacy visual-test APK uses a synthetic audio resolver; KMP uses the existing local download resolver. Queue and lyrics require actual playback evidence. Neither debug APK is a release candidate. No release approval.",
            "", "## Required evidence missing", ", ".join(missing) if missing else "None for this expanded capture scope. Manual visual review of all matched pairs and glass state triptychs remains required."]
 body="\n".join(report)+"\n"
 (out/"report.md").write_text(body)
