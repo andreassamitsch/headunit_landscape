@@ -129,11 +129,13 @@ fun SleepTimerDialog(
     val durationMs = ((hours.targetOption * 60L + minutes.targetOption) * 60_000L).takeIf { it > 0L }
 
     SleepTimerDialogWindow(onDismiss) {
+        val backdrop = LocalPopupBackdropProvider.current?.backdrop(AlertDialogDefaults.shape)
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().then(backdrop ?: Modifier),
             shape = AlertDialogDefaults.shape,
-            color = AlertDialogDefaults.containerColor,
-            tonalElevation = AlertDialogDefaults.TonalElevation,
+            color = if (backdrop != null) androidx.compose.ui.graphics.Color.Transparent else AlertDialogDefaults.containerColor,
+            contentColor = if (backdrop != null) MaterialTheme.colorScheme.onSurface else androidx.compose.material3.contentColorFor(AlertDialogDefaults.containerColor),
+            tonalElevation = if (backdrop != null) 0.dp else AlertDialogDefaults.TonalElevation,
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
