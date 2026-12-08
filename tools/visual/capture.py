@@ -14,7 +14,7 @@ import traceback
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from PIL import Image, ImageDraw
-from music_fixture import populate
+from music_fixture import populate, FIXTURE_IDS
 
 p = argparse.ArgumentParser()
 p.add_argument("--version", choices=("legacy", "kmp"), required=True)
@@ -509,7 +509,11 @@ def seed_music_library():
     if wal_exists == db_path + "-wal":
         Path(str(host_db) + "-wal").write_bytes(
             adb("exec-out", "run-as", package, "cat", db_path + "-wal"))
-    version = populate(host_db, package)
+    audio = (out / "fixture" / "fixture.mp3").read_bytes()
+    if a.version == "kmp":
+        for song_id in FIXTURE_IDS:
+            seed_file(f"files/downloads/{song_id}.mp3", audio)
+    version = populate(host_db, package, len(audio))
     seed_file(db_path, host_db.read_bytes())
     shell("run-as", package, "rm", "-f", db_path + "-wal", db_path + "-shm")
     print(f"Seeded synthetic music library schema {version}", flush=True)
@@ -530,6 +534,63 @@ def music_detail(name, filters, title, *, track_required=True):
     assert not list(nodes(root, labels, lambda x1,y1,x2,y2: x1 >= 590 and y1 < 300)), "Library filter still visible"
     shell("input", "keyevent", "KEYCODE_BACK")
     time.sleep(1.5)
+
+def playing_position():
+    # Match the app-owned session, not a radio/system session or a UI mock.
+    dump = shell("dumpsys", "media_session")
+    for block in re.split(r"(?m)(?=^\s*package=)", dump):
+        if not re.search(r"(?m)^\s*package=" + re.escape(package) + r"\s*$", block):
+            continue
+        match = re.search(r"state=PlaybackState\s*\{state=3,\s*position=(\d+)", block)
+        if match:
+            return int(match.group(1))
+    return None
+
+def wait_playing_progress(name):
+    deadline = time.monotonic() + 40
+    initial = None
+    samples = []
+    while time.monotonic() < deadline:
+        pos = playing_position()
+        samples.append(pos)
+        if pos is not None:
+            if initial is None:
+                initial = pos
+            elif pos >= initial + 500:
+                (out / (name + "-playback.json")).write_text(json.dumps(samples))
+                return
+        time.sleep(2)
+    (out / (name + "-playback.json")).write_text(json.dumps(samples))
+    raise AssertionError("App media session never confirmed advancing playback")
+
+def music_playback():
+    library_liked("music_liked_detail")
+    right = lambda x1,y1,x2,y2: x1 >= 590 and y1 >= 150
+    left = lambda x1,y1,x2,y2: x2 <= 660
+    tap(("Visual Fixture Track 1",), right)
+    wait_node(("Visual Fixture Track 1",), left, seconds=45)
+    wait_playing_progress("music_player")
+    open_tab("Warteschlange", ("Queue",))
+    wait_node(("Visual Fixture Track 2",), right)
+    wait_node(("Visual Fixture Track 3",), right)
+    capture("music_queue", require=("Visual Fixture Track 2",), region=right)
+    capture("music_player", require=("Visual Fixture Track 1",), region=left)
+    tap(("Nächster Titel", "Next"), left)
+    wait_node(("Visual Fixture Track 2", "Visual Fixture Track 3"), left)
+    wait_playing_progress("music_skip")
+    capture("music_skip", require=("Visual Fixture Track 2", "Visual Fixture Track 3"), region=left)
+    # Fixed cover centre in the locked 1280x720 vehicle profile.
+    shell("input", "tap", "320", "210")
+    wait_node(("Visual fixture line one", "Visual fixture line two"), left, seconds=30)
+    capture("music_lyrics", require=("Visual fixture line one", "Visual fixture line two"), region=left)
+    if a.version == "kmp":
+        tap(("Zurück zum Cover",), left)
+    else:
+        shell("input", "tap", "320", "210")
+    time.sleep(2)
+    _, root = xml()
+    assert not list(nodes(root, ("Visual fixture line one", "Visual fixture line two"), left)), "Lyrics did not close"
+    capture("music_cover_return", require=("Visual Fixture Track 2", "Visual Fixture Track 3"), region=left)
 
 def glass_subviews(state):
     scenario(f"glass_{state}_radio_add", lambda: dialog(f"glass_{state}_radio_add"))
@@ -579,6 +640,7 @@ try:
     scenario("music_playlist", lambda: music_detail("music_playlist", ("Playlists",), "Visual Fixture Playlist"))
     scenario("music_album", lambda: music_detail("music_album", ("Alben", "Albums"), "Visual Fixture Album"))
     scenario("music_artist", lambda: music_detail("music_artist", ("Künstler", "Artists"), "Visual Fixture Artist"))
+    scenario("music_player", music_playback)
     scenario("radio_list", radio_list)
     scenario("radio_grid", radio_grid)
     scenario("radio_red", lambda: station("radio_red", "Fixture Red"))
