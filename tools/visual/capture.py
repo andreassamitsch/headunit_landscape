@@ -14,6 +14,7 @@ import traceback
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from PIL import Image, ImageDraw
+from music_fixture import populate
 
 p = argparse.ArgumentParser()
 p.add_argument("--version", choices=("legacy", "kmp"), required=True)
@@ -498,6 +499,38 @@ def sleep_timer(name):
         shell("input", "keyevent", "KEYCODE_BACK")
         time.sleep(1.5)
 
+def seed_music_library():
+    # Only the freshly installed debug APK, after empty-player evidence.
+    shell("am", "force-stop", package)
+    host_db = out / "visual-fixture.db"
+    db_path = "databases/song.db"
+    host_db.write_bytes(adb("exec-out", "run-as", package, "cat", db_path))
+    wal_exists = shell("run-as", package, "ls", db_path + "-wal", check=False)
+    if wal_exists == db_path + "-wal":
+        Path(str(host_db) + "-wal").write_bytes(
+            adb("exec-out", "run-as", package, "cat", db_path + "-wal"))
+    version = populate(host_db, package)
+    seed_file(db_path, host_db.read_bytes())
+    shell("run-as", package, "rm", "-f", db_path + "-wal", db_path + "-shm")
+    print(f"Seeded synthetic music library schema {version}", flush=True)
+
+def music_detail(name, filters, title, *, track_required=True):
+    open_tab("Bibliothek", ("Library",))
+    # Filter chips can be exposed as either text or accessibility descriptions.
+    labels = tuple(filters) + tuple(label + ", chip" for label in filters)
+    tap(labels, lambda x1,y1,x2,y2: x1 >= 590 and y1 < 300)
+    tap((title,), lambda x1,y1,x2,y2: x1 >= 590 and y1 >= 120)
+    right = lambda x1,y1,x2,y2: x1 >= 590 and y1 >= 110
+    wait_node((title,), right)
+    if track_required:
+        wait_node(("Visual Fixture Track 1", "Visual Fixture Track 2", "Visual Fixture Track 3"), right, seconds=30)
+    capture(name, require=(title,), region=right)
+    # A library-card screenshot must not count as a detail screen.
+    _, root = xml()
+    assert not list(nodes(root, labels, lambda x1,y1,x2,y2: x1 >= 590 and y1 < 300)), "Library filter still visible"
+    shell("input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1.5)
+
 def glass_subviews(state):
     scenario(f"glass_{state}_radio_add", lambda: dialog(f"glass_{state}_radio_add"))
     for suffix, action in (("menu", None), ("edit", "Bearbeiten"), ("delete", "Löschen")):
@@ -541,6 +574,11 @@ try:
     adb("logcat","-c")
     start()
     scenario("empty_queue", empty_queue)
+    seed_music_library()
+    start()
+    scenario("music_playlist", lambda: music_detail("music_playlist", ("Playlists",), "Visual Fixture Playlist"))
+    scenario("music_album", lambda: music_detail("music_album", ("Alben", "Albums"), "Visual Fixture Album"))
+    scenario("music_artist", lambda: music_detail("music_artist", ("Künstler", "Artists"), "Visual Fixture Artist"))
     scenario("radio_list", radio_list)
     scenario("radio_grid", radio_grid)
     scenario("radio_red", lambda: station("radio_red", "Fixture Red"))
