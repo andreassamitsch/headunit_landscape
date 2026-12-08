@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -107,7 +108,13 @@ private fun popupBackdrop(glass: VehiclePopupGlass, shape: Shape): Modifier {
     val density = LocalDensity.current.density
     val snapshot by produceState<HostSnapshot?>(null, glass.host, glass.blurDp, density) {
         value = null
-        glass.host?.let { value = captureHost(it, glass.blurDp * density) }
+        try {
+            glass.host?.let { value = captureHost(it, glass.blurDp * density) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.w(e, "Could not render Dudu7 popup blur")
+        }
         if (value != null) {
             android.util.Log.d("Dudu7PopupGlass", "Snapshot ready; blurDp=" + glass.blurDp)
         } else {
@@ -124,7 +131,7 @@ private fun popupBackdrop(glass: VehiclePopupGlass, shape: Shape): Modifier {
                     (sample.origin.y - position.y).roundToInt()),
                     dstSize = sample.size, filterQuality = FilterQuality.Medium)
                 // Keep foreground legible over light covers/controls.
-                drawRect(Color.Black.copy(alpha = 0.32f))
+                drawRect(Color.Black.copy(alpha = 0.62f))
                 drawRect(glass.tint)
             } else {
                 // PixelCopy failure is not a successful blur. Readable fallback.
@@ -144,18 +151,22 @@ internal fun VehicleGlassAlertDialog(
 ) {
     val glass = LocalVehiclePopupGlass.current
     val shape = RoundedCornerShape(28.dp)
-    val active = glass != null && glass.blurDp > 0
-    val backdrop = if (active && glass != null) popupBackdrop(glass, shape) else Modifier
+    if (glass == null || glass.blurDp <= 0) {
+        AlertDialog(onDismissRequest = onDismissRequest, confirmButton = confirmButton,
+            dismissButton = dismissButton, title = title, text = text)
+        return
+    }
+    val backdrop = popupBackdrop(glass, shape)
     AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = confirmButton,
         dismissButton = dismissButton,
         title = title, text = text,
         modifier = backdrop, shape = shape,
-        containerColor = if (active) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = Color.Transparent,
         titleContentColor = MaterialTheme.colorScheme.onSurface,
         textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        tonalElevation = if (active) 0.dp else 6.dp,
+        tonalElevation = 0.dp,
     )
 }
 
@@ -168,13 +179,16 @@ internal fun VehicleGlassDropdownMenu(
 ) {
     val glass = LocalVehiclePopupGlass.current
     val shape = RoundedCornerShape(4.dp)
-    val active = expanded && glass != null && glass.blurDp > 0
-    val backdrop = if (active && glass != null) popupBackdrop(glass, shape) else Modifier
+    if (!expanded || glass == null || glass.blurDp <= 0) {
+        DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest, content = content)
+        return
+    }
+    val backdrop = popupBackdrop(glass, shape)
     DropdownMenu(
         expanded = expanded, onDismissRequest = onDismissRequest,
         modifier = backdrop, shape = shape,
-        containerColor = if (active) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = if (active) 0.dp else 3.dp,
+        containerColor = Color.Transparent,
+        tonalElevation = 0.dp,
         content = content,
     )
 }
