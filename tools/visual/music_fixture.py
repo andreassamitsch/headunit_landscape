@@ -1,0 +1,59 @@
+"""Synthetic music metadata for the isolated visual-test APKs, never production data."""
+import sqlite3
+
+FIXTURE_IDS = ("visual00001", "visual00002", "visual00003")
+ALBUM_ID = "visual-album"
+ARTIST_ID = "visual-artist"
+PLAYLIST_ID = "LPvisual-fixture"
+STAMP = 1760000000000
+
+def insert(db, table, values):
+    columns = {row[1] for row in db.execute(f'PRAGMA table_info("{table}")')}
+    if not values.keys() <= columns:
+        raise AssertionError(f"{table}: incompatible fixture fields {values.keys() - columns}")
+    keys = list(values)
+    names = ", ".join('"' + key + '"' for key in keys)
+    db.execute(f'INSERT OR REPLACE INTO "{table}" ({names}) VALUES ({",".join("?" for _ in keys)})',
+               [values[key] for key in keys])
+
+def populate(path, package):
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA foreign_keys=ON")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version not in (38, 69):
+            raise AssertionError(f"Unreviewed database version {version}")
+        # Use the same app-private cover format as the visual radio fixtures.
+        red = f"file:///data/user/0/{package}/files/radio_logos/visual-red_fixture.png"
+        blue = f"file:///data/user/0/{package}/files/radio_logos/visual-blue_fixture.png"
+        insert(db, "artist", dict(id=ARTIST_ID, name="Visual Fixture Artist", thumbnailUrl=blue,
+                                  lastUpdateTime=STAMP, bookmarkedAt=STAMP, isLocal=1))
+        album = dict(id=ALBUM_ID, title="Visual Fixture Album", year=2026, thumbnailUrl=red,
+                     songCount=3, duration=720, lastUpdateTime=STAMP, bookmarkedAt=STAMP,
+                     likedDate=STAMP, inLibrary=STAMP, isLocal=1)
+        if version == 69:
+            album["tracksComplete"] = 1
+        insert(db, "album", album)
+        insert(db, "album_artist_map", dict(albumId=ALBUM_ID, artistId=ARTIST_ID, order=0))
+        insert(db, "playlist", dict(id=PLAYLIST_ID, name="Visual Fixture Playlist",
+                                    createdAt=STAMP, lastUpdateTime=STAMP, bookmarkedAt=STAMP,
+                                    isEditable=1, isLocal=1))
+        for index, song_id in enumerate(FIXTURE_IDS):
+            insert(db, "song", dict(id=song_id, title=f"Visual Fixture Track {index+1}",
+                                    duration=240, thumbnailUrl=red if index % 2 == 0 else blue,
+                                    albumId=ALBUM_ID, albumName="Visual Fixture Album",
+                                    liked=1, likedDate=STAMP+index, totalPlayTime=0,
+                                    inLibrary=STAMP+index, isLocal=1))
+            insert(db, "song_artist_map", dict(songId=song_id, artistId=ARTIST_ID, position=0))
+            insert(db, "song_album_map", {"songId": song_id, "albumId": ALBUM_ID, "index": index})
+            insert(db, "playlist_song_map", dict(id=8100+index, playlistId=PLAYLIST_ID,
+                                                 songId=song_id, position=index))
+            insert(db, "lyrics", dict(id=song_id,
+                                     lyrics="[00:00.00] Visual fixture line one\\n[00:04.00] Visual fixture line two",
+                                     provider="Unknown"))
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        assert db.execute("SELECT COUNT(*) FROM playlist_song_map WHERE playlistId=?", (PLAYLIST_ID,)).fetchone()[0] == 3
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        db.execute("PRAGMA journal_mode=DELETE")
+    return version
