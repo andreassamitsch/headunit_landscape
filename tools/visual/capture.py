@@ -457,7 +457,7 @@ def radio_popup(name, action=None):
 
 def library_liked(name):
     open_tab("Bibliothek", ("Library",))
-    tap(("Liked", "Songs, die ich mag", "Favorite songs"), lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 150)
+    tap(("Liked", "Songs, die ich mag", "Gelikte Songs", "Favorite songs"), lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 150)
     time.sleep(3)
     # Verify a detail page (not just the parent tab or the library card).
     data, root = xml()
@@ -465,7 +465,7 @@ def library_liked(name):
                        lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 110 and y2 < 300))
     if chips:
         raise AssertionError("Library filter row still visible; liked detail not confirmed")
-    capture(name, require=("Liked", "Songs, die ich mag", "Favorite songs", "Liked songs"),
+    capture(name, require=("Liked", "Songs, die ich mag", "Gelikte Songs", "Favorite songs", "Liked songs"),
             region=lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 110)
 
 def liked_menu(name):
@@ -551,7 +551,25 @@ def wait_playing_progress(name):
     initial = None
     samples = []
     while time.monotonic() < deadline:
-        pos = playing_position()
+        session_position = playing_position()
+        pos = None
+        # Some MediaSession implementations publish position only on state changes.
+        # Require PLAYING plus an actual changing elapsed-time label on the left pane.
+        if session_position is not None:
+            try:
+                _, root = xml()
+                times = []
+                for node in root.iter("node"):
+                    x1, y1, x2, y2 = bounds(node)
+                    match = re.fullmatch(r"(\d{1,2}):(\d{2})", node.get("text", ""))
+                    if match and x2 <= 660 and y1 >= 450 and x1 < 320:
+                        minutes, seconds = map(int, match.groups())
+                        if seconds < 60:
+                            times.append((y1, x1, (minutes * 60 + seconds) * 1000))
+                if times:
+                    pos = max(times, key=lambda t: (t[0], -t[1]))[2]
+            except (RuntimeError, ET.ParseError, subprocess.TimeoutExpired):
+                pass
         samples.append(pos)
         if pos is not None:
             if initial is None:
