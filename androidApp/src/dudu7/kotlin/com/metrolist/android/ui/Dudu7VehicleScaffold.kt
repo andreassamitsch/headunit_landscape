@@ -345,6 +345,20 @@ internal fun Dudu7VehicleScaffold(
                             actionColor = palette.accent,
                         )
                     }
+                } else if (song == null && !isRadio) {
+                    // Legacy 13.7.83 keeps the empty state in the bottom controls slot.
+                    // No transport, scrubber or lyrics until there is actual media.
+                    Spacer(Modifier.weight(1f))
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                    ) {
+                        Text("Noch keine Wiedergabe", color = textColor, style = MaterialTheme.typography.headlineSmall)
+                        Button(onClick = { selected = "LIBRARY"; onNavigate("LIKED") }) { Text("Songs, die ich mag") }
+                        OutlinedButton(onClick = { choose("SEARCH") }) { Text("Musik suchen", color = textColor) }
+                        OutlinedButton(onClick = { choose("LIBRARY") }) { Text("Mediathek öffnen", color = textColor) }
+                    }
                 } else {
                 Box(Modifier.weight(1f).fillMaxWidth().padding(2.dp).clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
                     if (showLyrics && !isRadio) {
@@ -361,14 +375,7 @@ internal fun Dudu7VehicleScaffold(
                             modifier = Modifier.align(Alignment.TopStart).background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(24.dp)),
                         ) { Icon(painterResource(R.drawable.dudu7_lyrics), "Zurück zum Cover", tint = Color.White) }
                     } else {
-                        if (song == null && !isRadio) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Noch keine Wiedergabe", color = textColor, style = MaterialTheme.typography.titleLarge)
-                                Button(onClick = { selected = "LIBRARY"; onNavigate("LIKED") }) { Text("Songs, die ich mag") }
-                                OutlinedButton(onClick = { choose("SEARCH") }) { Text("Musik suchen", color = textColor) }
-                                OutlinedButton(onClick = { choose("LIBRARY") }) { Text("Mediathek öffnen", color = textColor) }
-                            }
-                        } else if (showVideo) {
+                        if (showVideo) {
                             MusicVideoSurface(
                                 player = connection.videoPlayer, artworkUrl = artwork,
                                 modifier = Modifier.fillMaxSize(), cornerRadius = 12.dp,
