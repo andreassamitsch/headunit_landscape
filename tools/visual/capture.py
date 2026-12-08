@@ -350,11 +350,14 @@ def station(name, label):
             count = sum(max(abs(a-b) for a,b in zip(pixel,color)) <= 12 for pixel in pixels)
             assert count >= 1500, f"{name}: fixture artwork color {color} not visible in player ({count} pixels)"
 
-def dialog():
+def dialog(name="radio_add_dialog"):
     open_tab("WebRadio")
     tap(("Sender per URL hinzufügen", "Add station by URL"))
-    capture("radio_add_dialog", require=("Stream-, M3U- oder PLS-Adresse", "Stream URL", "Sender hinzufügen", "Radiosender hinzufügen"))
-    shell("input","keyevent","KEYCODE_BACK")
+    try:
+        capture(name, require=("Radiosender hinzufügen", "Sender hinzufügen"))
+    finally:
+        shell("input","keyevent","KEYCODE_BACK")
+        time.sleep(1.5)
 
 def radio_popup(name, action=None):
     open_tab("WebRadio")
@@ -388,6 +391,7 @@ def library_liked(name):
             region=lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 110)
 
 def glass_subviews(state):
+    scenario(f"glass_{state}_radio_add", lambda: dialog(f"glass_{state}_radio_add"))
     for suffix, action in (("menu", None), ("edit", "Bearbeiten"), ("delete", "Löschen")):
         name = f"glass_{state}_radio_{suffix}"
         scenario(name, lambda n=name, a=action: radio_popup(n, a))
