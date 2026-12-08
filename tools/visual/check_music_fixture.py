@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as work:
         for entity in schema["entities"]:
             table = entity["tableName"]
             db.execute(entity["createSql"].replace("${TABLE_NAME}", table))
-            for index in entity["indices"]:
+            for index in entity.get("indices", []):
                 db.execute(index["createSql"].replace("${TABLE_NAME}", table))
         for view in schema.get("views", []):
             db.execute(view["createSql"].replace("${VIEW_NAME}", view["viewName"]))
