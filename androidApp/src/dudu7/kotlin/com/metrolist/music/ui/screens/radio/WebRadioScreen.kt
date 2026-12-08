@@ -2,6 +2,8 @@
  * Web radio UI inspired by Transistor (MIT License)
  * https://codeberg.org/y20k/transistor
  */
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.metrolist.music.ui.screens.radio
 
 import android.widget.Toast
@@ -20,6 +22,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -1016,21 +1020,22 @@ private fun RadioStationEditorDialog(
                         modifier = Modifier.size(82.dp).clip(RoundedCornerShape(10.dp)),
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = ::searchLogos, enabled = name.isNotBlank() && !logoSearchLoading && !logoSaving) {
-                        Text("Logos suchen")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedButton(onClick = ::searchLogos, enabled = name.isNotBlank() && !logoSearchLoading && !logoSaving, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+                        Text("Logos suchen", maxLines = 1, softWrap = false)
                     }
-                    OutlinedButton(onClick = { imagePicker.launch("image/*") }, enabled = !logoSaving) {
-                        Text("Bild auswählen")
+                    OutlinedButton(onClick = { imagePicker.launch("image/*") }, enabled = !logoSaving, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+                        Text("Bild auswählen", maxLines = 1, softWrap = false)
                     }
                     TextButton(
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         onClick = {
                             favicon = ""
                             manualFavicon = false
                             logoCandidates = emptyList()
                             logoSearchError = null
                         },
-                    ) { Text("Automatisch") }
+                    ) { Text("Automatisch", maxLines = 1, softWrap = false) }
                     if (logoSearchLoading || logoSaving) CircularProgressIndicator(Modifier.size(24.dp))
                 }
                 if (logoCandidates.isNotEmpty()) {
