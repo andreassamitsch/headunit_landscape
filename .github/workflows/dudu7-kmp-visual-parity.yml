@@ -103,6 +103,7 @@ jobs:
           assert s.count(old) == 1
           p.write_text(s.replace(old, 'abiFilters += listOf("x86_64")'))
           PY
+            python3 ../policy/tools/visual/legacy_audio_fixture.py .
             export METROLIST_APPLICATION_ID=com.metrolist.music
             export METROLIST_APP_NAME="Dudu7 Visual Test"
             export METROLIST_DEBUG_KEYSTORE_PATH=visual-test.keystore
