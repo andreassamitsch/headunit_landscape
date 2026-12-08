@@ -159,6 +159,21 @@ def focus():
 def app_focused():
     return re.search(r"(?<![\w.])" + re.escape(package) + r"/", focus()) is not None
 
+def popup_focused(root):
+    # Compose PopupWindow has no package in its window title (verified in
+    # run 48017010317). Require both an app-owned accessibility tree and
+    # the exact tested package as resumed activity. No general focus bypass.
+    first = next(root.iter("node"), None)
+    if first is None or first.get("package") != package:
+        return False
+    if any(n.get("package") != package for n in root.iter("node")):
+        return False
+    if not re.fullmatch(r"mCurrentFocus=Window\{[^}]* u0 Pop-Up Window\}", focus()):
+        return False
+    activities = shell("dumpsys", "activity", "activities").splitlines()
+    return any(re.search(r"(?<![\w.])" + re.escape(package) + r"/", line)
+               for line in activities if "topResumedActivity=" in line or "mResumedActivity=" in line)
+
 def wait_for_focus(seconds=25):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -309,7 +324,7 @@ def open_tab(label, aliases=()):
             else:
                 raise AssertionError(f"Tab not accessible: {label}: {e}") from e
 
-def capture(name, *, require=(), region=None, portrait=False, note=""):
+def capture(name, *, require=(), region=None, portrait=False, note="", popup=False):
     data = adb("exec-out", "screencap", "-p")
     path = out / (name + ".png")
     path.write_bytes(data)
@@ -319,7 +334,7 @@ def capture(name, *, require=(), region=None, portrait=False, note=""):
     data, root = xml()
     (out / (name + ".xml")).write_bytes(data)
     first = next(root.iter("node"), None)
-    if first is None or first.get("package") != package or not app_focused():
+    if first is None or first.get("package") != package or not (app_focused() or (popup and popup_focused(root))):
         raise AssertionError(f"Foreground isn't test app: {focus()}")
     if require and not list(nodes(root, require, region)):
         raise AssertionError(f"{name}: required landmark missing: {require}")
@@ -393,7 +408,9 @@ def radio_popup(name, action=None):
         # A popup must be the actual foreground accessibility window.
         wait_node(("Bearbeiten",))
         if action is None:
-            capture(name, require=("Bearbeiten",))
+            capture(name, require=("Bearbeiten",), popup=True)
+            _, root = xml()
+            assert list(nodes(root, ("Löschen",))), "Radio actions menu missing delete item"
         else:
             tap((action,))
             heading = "Radiosender bearbeiten" if action == "Bearbeiten" else "Radiosender löschen?"
