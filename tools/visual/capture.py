@@ -119,9 +119,14 @@ def seed(glass=55, blur=12, frost=True, grid=False):
         prefs("metrolist_onboarding", {"completed_v1": True})
         prefs("dudu7_vehicle_ui", {**settings, "legacyImported": True})
     prefs("dudu7_vehicle_pane", {"last_main_tab_route": "vehicle_queue"})
+    # Production manual logos are normalized into app-private radio_logos PNGs.
+    # Upstream Coil's public artwork DNS rejects loopback; keep that protection
+    # intact and use the same local-file representation as real saved logos.
+    for name in ("red", "blue"):
+        seed_file(f"files/radio_logos/visual-{name}_fixture.png", (out / "fixture" / f"{name}.png").read_bytes())
     stations = [dict(uuid=f"visual-{name}", name=f"Fixture {name.title()}",
                      streamUrl=f"http://127.0.0.1:{port}/fixture.mp3?station={name}",
-                     favicon=f"http://127.0.0.1:{port}/{name}.png", manualFavicon=True,
+                     favicon=f"file:///data/user/0/{package}/files/radio_logos/visual-{name}_fixture.png", manualFavicon=True,
                      country="Austria", language="de", tags="Test", codec="MP3", bitrate=96)
                 for name in ("red", "blue")]
     prefs("metrolist_webradio", {"stations": json.dumps(stations)})
@@ -335,12 +340,31 @@ def station(name, label):
     time.sleep(3)
     capture(name, require=(label,), region=lambda x1,y1,x2,y2: x2 <= 660,
             note="Local MP3 and fixture logo; no physical FM or music account")
+    # Require real foreground artwork rather than counting a black player as
+    # a successful visual fixture. PNG fixture uses two known flat colors.
+    expected = ((151, 31, 53), (247, 183, 107)) if label.endswith("Red") else ((22, 71, 149), (99, 217, 232))
+    with Image.open(out / (name + ".png")) as im:
+        cover = im.convert("RGB").crop((25, 45, 615, 440))
+        pixels = list(cover.getdata())
+        for color in expected:
+            count = sum(max(abs(a-b) for a,b in zip(pixel,color)) <= 12 for pixel in pixels)
+            assert count >= 1500, f"{name}: fixture artwork color {color} not visible in player ({count} pixels)"
 
 def dialog():
     open_tab("WebRadio")
     tap(("Sender per URL hinzufügen", "Add station by URL"))
     capture("radio_add_dialog", require=("Stream-, M3U- oder PLS-Adresse", "Stream URL", "Sender hinzufügen", "Radiosender hinzufügen"))
     shell("input","keyevent","KEYCODE_BACK")
+
+def empty_queue():
+    open_tab("Warteschlange", ("Queue",))
+    capture("empty_queue", require=("Noch keine Wiedergabe",), region=lambda x1,y1,x2,y2: x2 <= 640)
+    root = ET.parse(out / "empty_queue.xml").getroot()
+    for label in ("Songs, die ich mag", "Musik suchen", "Mediathek öffnen"):
+        assert list(nodes(root, (label,), lambda x1,y1,x2,y2: x2 <= 640)), f"Missing empty-player shortcut: {label}"
+    assert not list(nodes(root, ("Keine Wiedergabe", "Wiedergabe", "Vorheriger Titel", "Nächster Titel"), lambda x1,y1,x2,y2: x2 <= 640)), "Idle player shows transport controls"
+    heading = next(nodes(root, ("Noch keine Wiedergabe",)))
+    assert bounds(heading)[1] >= 340, "Empty player is not in the bottom controls slot"
 
 def basic_tab(label, aliases, name, landmarks):
     open_tab(label, aliases)
@@ -360,7 +384,7 @@ try:
     seed()
     adb("logcat","-c")
     start()
-    scenario("empty_queue", lambda: (open_tab("Warteschlange", ("Queue",)), capture("empty_queue", require=("Warteschlange", "Queue"), region=landscape_tab)))
+    scenario("empty_queue", empty_queue)
     scenario("radio_list", radio_list)
     scenario("radio_grid", radio_grid)
     scenario("radio_red", lambda: station("radio_red", "Fixture Red"))
