@@ -1,0 +1,31 @@
+name: Dudu7 visual evidence inspection
+on:
+  push:
+    branches: [feature/kmp-integrated-parity]
+    paths: ['.github/workflows/dudu7-visual-evidence.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          run-id: 48141439297
+          github-token: ${{ github.token }}
+          pattern: visual-*-48141439297
+          path: evidence
+      - name: Print failed accessibility trees
+        run: |
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          for p in sorted(pathlib.Path("evidence").glob("visual-*/**/*-failure.xml")):
+              if not any(s in p.name for s in ("music_", "glass_zero_liked")): continue
+              print(f"\n=== {p} ===")
+              for n in ET.parse(p).getroot().iter("node"):
+                  t, d = n.get("text"), n.get("content-desc")
+                  if t or d:
+                      print(n.get("bounds"), repr(t), repr(d), "selected="+str(n.get("selected")))
+          PY
