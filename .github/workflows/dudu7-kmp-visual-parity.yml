@@ -1,7 +1,7 @@
 name: Dudu7 KMP visual parity
 on:
   push:
-    branches: [feature/kmp-visual-parity-244, fix/kmp-empty-player-246]
+    branches: [feature/kmp-visual-parity-244, fix/kmp-empty-player-246, feature/kmp-glass-coverage-249]
   workflow_dispatch:
 permissions:
   contents: read
