@@ -45,6 +45,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import com.metrolist.android.ui.player.MusicVideoSurface
 import com.metrolist.shared.ui.components.LocalCompactVehiclePlaylist
 import com.metrolist.shared.ui.components.SleepTimerDialog
+import com.metrolist.shared.ui.components.LocalPopupBackdropProvider
+import com.metrolist.shared.ui.components.PopupBackdropProvider
 import com.metrolist.android.playback.Dudu7RadioRegistry
 import com.metrolist.android.playback.Dudu7WebRadioHost
 import com.metrolist.android.playback.Dudu7WebRadioState
@@ -322,7 +324,19 @@ internal fun Dudu7VehicleScaffold(
         blurDp = prefs.blur,
         tint = paneColors.surfaceContainerHigh,
     ) else null
-    CompositionLocalProvider(LocalVehiclePopupGlass provides popupGlass) {
+    val sharedBackdrop = remember(popupGlass) {
+        popupGlass?.takeIf { it.blurDp > 0 }?.let { glass ->
+            object : PopupBackdropProvider {
+                @Composable
+                override fun backdrop(shape: androidx.compose.ui.graphics.Shape): Modifier =
+                    popupBackdrop(glass, shape)
+            }
+        }
+    }
+    CompositionLocalProvider(
+        LocalVehiclePopupGlass provides popupGlass,
+        LocalPopupBackdropProvider provides sharedBackdrop,
+    ) {
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().onGloballyPositioned {
         backdropSize = it.size
         backdropOrigin = it.positionInRoot()
