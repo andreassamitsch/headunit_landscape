@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -107,12 +108,17 @@ private fun popupBackdrop(glass: VehiclePopupGlass, shape: Shape): Modifier {
     val snapshot by produceState<HostSnapshot?>(null, glass.host, glass.blurDp, density) {
         value = null
         glass.host?.let { value = captureHost(it, glass.blurDp * density) }
+        if (value != null) {
+            android.util.Log.d("Dudu7PopupGlass", "Snapshot ready; blurDp=" + glass.blurDp)
+        } else {
+            android.util.Log.w("Dudu7PopupGlass", "Snapshot unavailable; readable fallback")
+        }
     }
     var position by remember { mutableStateOf(Offset.Unspecified) }
     return Modifier.onGloballyPositioned { position = it.positionOnScreen() }
         .clip(shape).drawBehind {
             val sample = snapshot
-            if (sample != null && position.x.isFinite() && position.y.isFinite()) {
+            if (sample != null && position != Offset.Unspecified && position.x.isFinite() && position.y.isFinite()) {
                 drawImage(sample.image, dstOffset = IntOffset(
                     (sample.origin.x - position.x).roundToInt(),
                     (sample.origin.y - position.y).roundToInt()),
@@ -127,6 +133,7 @@ private fun popupBackdrop(glass: VehiclePopupGlass, shape: Shape): Modifier {
         }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun VehicleGlassAlertDialog(
     onDismissRequest: () -> Unit,
@@ -152,6 +159,7 @@ internal fun VehicleGlassAlertDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun VehicleGlassDropdownMenu(
     expanded: Boolean,
