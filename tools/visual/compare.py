@@ -13,7 +13,7 @@ required = ["empty_queue","radio_list","radio_grid","radio_red","radio_blue","ra
 glass_states = ("zero", "mid", "full", "off")
 required += [f"glass_{state}_{area}" for state in glass_states
              for area in ("radio_add", "radio_menu", "radio_edit", "radio_delete", "liked", "history")]
-required += ["glass_mid", "glass_blur_only", "glass_blur_only_radio_menu", "glass_blur_only_radio_edit"]
+required += ["radio_red_active_grid", "radio_blue_active_grid", "glass_mid", "glass_blur_only", "glass_blur_only_radio_menu", "glass_blur_only_radio_edit"]
 kmp_only = ["vehicle_settings"] + [f"glass_{state}_settings" for state in glass_states]
 def load(folder):
     f = folder / "result.json"

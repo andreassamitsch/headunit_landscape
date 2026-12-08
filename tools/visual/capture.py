@@ -375,6 +375,17 @@ def radio_grid():
     capture("radio_grid", require=("Fixture Blue", "Fixture Red"))
     tap(("Listenansicht", "List view"))
 
+def active_radio_grid(name, label):
+    open_tab("WebRadio")
+    tap(("Kachelansicht", "Grid view"))
+    try:
+        # A selected station must still be shown in the player and grid.
+        capture(name, require=(label,), region=lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 150)
+        wait_node((label,), lambda x1,y1,x2,y2: x2 <= 640)
+        wait_node(("● LÄUFT", "LÄUFT", "PAUSIERT"), lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 150)
+    finally:
+        tap(("Listenansicht", "List view"))
+
 def station(name, label):
     open_tab("WebRadio")
     tap((label,), lambda x1,y1,x2,y2: x1 >= 590 and y1 >= 110)
@@ -478,7 +489,9 @@ try:
     scenario("radio_list", radio_list)
     scenario("radio_grid", radio_grid)
     scenario("radio_red", lambda: station("radio_red", "Fixture Red"))
+    scenario("radio_red_active_grid", lambda: active_radio_grid("radio_red_active_grid", "Fixture Red"))
     scenario("radio_blue", lambda: station("radio_blue", "Fixture Blue"))
+    scenario("radio_blue_active_grid", lambda: active_radio_grid("radio_blue_active_grid", "Fixture Blue"))
     scenario("radio_add_dialog", dialog)
     scenario("library", lambda: basic_tab("Bibliothek", ("Library",), "library",
              ("Playlists", "Alben", "Albums", "Songs", "Titel", "Künstler", "Artists",
