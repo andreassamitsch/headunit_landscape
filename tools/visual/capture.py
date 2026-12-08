@@ -29,10 +29,17 @@ activity = "com.metrolist.music.MainActivity" if a.version == "legacy" else "com
 results = {}
 port = 18765
 
+class EmulatorTransportLost(Exception):
+    """Infrastructure failure; never count disconnected-device errors as UI failures."""
+
 def adb(*args, data=None, check=True, timeout=45):
     r = subprocess.run(["adb", *args], input=data, capture_output=True, timeout=timeout)
-    if check and r.returncode:
-        raise RuntimeError(f"adb {args}: {r.stderr.decode(errors='replace')} {r.stdout.decode(errors='replace')}")
+    if r.returncode:
+        error = r.stderr.decode(errors="replace") + " " + r.stdout.decode(errors="replace")
+        if re.search(r"device offline|device ['\"][^'\"]+['\"] not found|no devices/emulators found|device not found|transport (?:error|is closing)", error, re.I):
+            raise EmulatorTransportLost(f"adb {args}: {error.strip()}")
+        if check:
+            raise RuntimeError(f"adb {args}: {error.strip()}")
     return r.stdout
 
 def shell(*args, **kw):
@@ -286,6 +293,10 @@ def configure(portrait=False):
 def xml():
     shell("uiautomator", "dump", "/sdcard/visual.xml", timeout=25)
     data = adb("exec-out", "cat", "/sdcard/visual.xml")
+    # Keep the last successfully parsed tree even if the device dies while
+    # searching for the next screen. This is diagnostic only, never evidence.
+    ET.fromstring(data)
+    (out / "last-live-ui.xml").write_bytes(data)
     return data, ET.fromstring(data)
 
 def bounds(n):
@@ -377,6 +388,8 @@ def capture(name, *, require=(), region=None, portrait=False, note="", popup=Fal
 def scenario(name, fn):
     try:
         fn()
+    except EmulatorTransportLost:
+        raise
     except Exception as e:
         results[name] = {"status": "failed", "error": str(e)}
         with contextlib.suppress(Exception):
@@ -556,13 +569,23 @@ def library_item(labels, filters):
             break
         current = parents.get(current)
         if current is None: break
+    trace = re.sub(r"[^a-zA-Z0-9_-]+", "_", filters[0])
+    trace_index = len(list(out.glob("navigation-" + trace + "-*-before.xml")))
+    prefix = f"navigation-{trace}-{trace_index}"
+    (out / (prefix + "-before.xml")).write_bytes(ET.tostring(root, encoding="utf-8"))
     if not selected:
         tap_node(filter_node)
+    data, root = xml()
+    (out / (prefix + "-filtered.xml")).write_bytes(data)
     # Reject the secondary album "Liked" filter and the tab/header region.
     def item_region(x1,y1,x2,y2):
         return right_content(x1,y1,x2,y2) and y1 >= (300 if labels == LIKED_LABELS else 235)
     target = find_scrolling(labels, item_region)
+    data, _ = xml()
+    (out / (prefix + "-target.xml")).write_bytes(data)
     tap_node(target)
+    data, _ = xml()
+    (out / (prefix + "-detail.xml")).write_bytes(data)
 
 def library_liked(name):
     library_item(LIKED_LABELS, ("Playlists",))
@@ -828,6 +851,10 @@ try:
     time.sleep(3)
     wait_for_focus()
     scenario("portrait", lambda: capture("portrait", require=("WebRadio", "Warteschlange", "Queue"), portrait=True))
+except EmulatorTransportLost as e:
+    results["fatal"] = {"status":"failed","kind":"emulator_transport","error":str(e)}
+    (out / "emulator-transport-lost.txt").write_text(str(e))
+    traceback.print_exc()
 except Exception as e:
     results["fatal"] = {"status":"failed","error":str(e)}
     traceback.print_exc()

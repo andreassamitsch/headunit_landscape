@@ -214,6 +214,8 @@ jobs:
       - name: Preserve APK metadata
         run: mkdir -p results && cp test-apk/badging.txt results/
       - name: Start API 33 emulator and capture real app screens
+        id: first_capture
+        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 33
@@ -224,6 +226,61 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 600
           script: python3 policy/tools/visual/capture.py --version ${{ matrix.version }} --apk test-apk/visual.apk --out results
+      - name: Classify first capture failure
+        id: retry_decision
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "retry=false" >> "$GITHUB_OUTPUT"
+          if [[ "${{ steps.first_capture.outcome }}" != failure || ! -f results/emulator-transport-lost.txt ]]; then
+            exit 0
+          fi
+          # Never conceal UI assertion failures. Retry only a positively
+          # identified emulator/ADB disconnection, with a clean evidence tree.
+          mv results first-attempt
+          mkdir results
+          cp test-apk/badging.txt results/
+          {
+            free -h
+            df -h
+            ps aux --sort=-rss | head -n 15
+            sudo dmesg | tail -n 60 || true
+            adb devices -l || true
+          } > first-attempt/host-diagnostics.txt 2>&1 || true
+          adb -s emulator-5554 emu kill || true
+          adb kill-server || true
+          echo "retry=true" >> "$GITHUB_OUTPUT"
+      - name: Retry once on confirmed emulator transport loss
+        id: retry_capture
+        if: steps.retry_decision.outputs.retry == 'true'
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          emulator-boot-timeout: 600
+          script: python3 policy/tools/visual/capture.py --version ${{ matrix.version }} --apk test-apk/visual.apk --out results
+      - name: Preserve first failed emulator attempt
+        if: always() && steps.retry_decision.outputs.retry == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: visual-first-attempt-${{ matrix.version }}-${{ github.run_id }}
+          path: first-attempt/
+          retention-days: 30
+      - name: Enforce capture result after optional infrastructure retry
+        if: always()
+        shell: bash
+        run: |
+          if [[ "${{ steps.retry_decision.outputs.retry }}" == true ]]; then
+            test "${{ steps.retry_capture.outcome }}" == success
+          else
+            test "${{ steps.first_capture.outcome }}" == success
+          fi
       - name: Upload screenshots and evidence even if test fails
         if: always()
         uses: actions/upload-artifact@v6
@@ -232,6 +289,7 @@ jobs:
           path: results/
           if-no-files-found: warn
           retention-days: 30
+          overwrite: true
   compare:
     needs: capture
     if: always()
@@ -245,7 +303,7 @@ jobs:
       - uses: actions/download-artifact@v6
         continue-on-error: true
         with:
-          pattern: visual-*-${{ github.run_id }}
+          pattern: visual-[kl]*-${{ github.run_id }}
           path: captures
       - name: Compare screenshots and enforce required navigation checks
         env:

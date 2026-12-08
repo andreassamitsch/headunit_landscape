@@ -1,8 +1,5 @@
 name: Dudu7 visual evidence inspection
 on:
-  push:
-    branches: [feature/kmp-integrated-parity]
-    paths: ['.github/workflows/dudu7-visual-evidence.yml']
   workflow_dispatch:
     inputs:
       run_id:
@@ -26,8 +23,8 @@ jobs:
         run: |
           python3 - <<'PY'
           import pathlib, xml.etree.ElementTree as ET
-          for p in sorted(pathlib.Path("evidence").glob("visual-*/**/*-failure.xml")):
-              if not any(s in p.name for s in ("music_", "glass_zero_liked")): continue
+          for p in sorted(pathlib.Path("evidence").glob("visual-*/**/*.xml")):
+              if not (p.name == "last-live-ui.xml" or p.name.startswith("navigation-") or ("-failure.xml" in p.name and any(s in p.name for s in ("music_", "glass_zero_liked")))): continue
               print(f"\n=== {p} ===")
               for n in ET.parse(p).getroot().iter("node"):
                   t, d = n.get("text"), n.get("content-desc")
