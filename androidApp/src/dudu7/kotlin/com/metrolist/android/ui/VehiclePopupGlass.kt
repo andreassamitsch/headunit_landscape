@@ -121,6 +121,7 @@ private fun popupBackdrop(glass: VehiclePopupGlass, shape: Shape): Modifier {
             android.util.Log.w("Dudu7PopupGlass", "Snapshot unavailable; readable fallback")
         }
     }
+    val drawn = remember(snapshot) { java.util.concurrent.atomic.AtomicBoolean(false) }
     var position by remember { mutableStateOf(Offset.Unspecified) }
     return Modifier.onGloballyPositioned { position = it.positionOnScreen() }
         .clip(shape).drawBehind {
@@ -133,6 +134,9 @@ private fun popupBackdrop(glass: VehiclePopupGlass, shape: Shape): Modifier {
                 // Keep foreground legible over light covers/controls.
                 drawRect(Color.Black.copy(alpha = 0.62f))
                 drawRect(glass.tint)
+                if (drawn.compareAndSet(false, true)) {
+                    android.util.Log.d("Dudu7PopupGlass", "Backdrop drawn; blurDp=" + glass.blurDp)
+                }
             } else {
                 // PixelCopy failure is not a successful blur. Readable fallback.
                 drawRect(glass.tint.copy(alpha = maxOf(0.9f, glass.tint.alpha)))
