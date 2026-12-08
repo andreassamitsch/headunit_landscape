@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -94,6 +95,7 @@ import androidx.compose.ui.window.PopupProperties
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.more_options
 import com.metrolist.shared.ui.components.AutoPlaylistThumbnail
+import com.metrolist.shared.ui.components.LocalPopupBackdropProvider
 import com.metrolist.shared.ui.components.PlayerMenuAction
 import com.metrolist.shared.ui.components.PlayerMenuActionIcon
 import com.metrolist.shared.ui.components.images.AsyncImage
@@ -253,12 +255,15 @@ fun CursorDropdownMenu(
         return
     }
     if (offset == DpOffset.Zero && animated) {
+        val backdrop = if (expanded) LocalPopupBackdropProvider.current?.backdrop(ComponentShapes.MenuExteriorShape) else null
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = onDismissRequest,
             offset = anchorOffset,
-            modifier = modifier.then(Modifier.heightIn(max = 720.dp)),
+            modifier = modifier.then(Modifier.heightIn(max = 720.dp)).then(backdrop ?: Modifier),
             shape = ComponentShapes.MenuExteriorShape,
+            containerColor = if (backdrop != null) Color.Transparent else MenuDefaults.containerColor,
+            tonalElevation = if (backdrop != null) 0.dp else MenuDefaults.TonalElevation,
             content = content,
         )
         return
@@ -311,10 +316,13 @@ fun CursorDropdownMenu(
                     scaleOut(targetScale = 0.85f, animationSpec = spring(dampingRatio = 0.8f, stiffness = 600f)) +
                     shrinkVertically(shrinkTowards = Alignment.Top, animationSpec = spring(dampingRatio = 0.8f, stiffness = 600f)),
         ) {
+            val backdrop = LocalPopupBackdropProvider.current?.backdrop(ComponentShapes.MenuExteriorShape)
             Surface(
+                modifier = backdrop ?: Modifier,
                 shape = ComponentShapes.MenuExteriorShape,
-                color = MenuDefaults.containerColor,
-                tonalElevation = MenuDefaults.TonalElevation,
+                color = if (backdrop != null) Color.Transparent else MenuDefaults.containerColor,
+                contentColor = if (backdrop != null) MaterialTheme.colorScheme.onSurface else androidx.compose.material3.contentColorFor(MenuDefaults.containerColor),
+                tonalElevation = if (backdrop != null) 0.dp else MenuDefaults.TonalElevation,
                 shadowElevation = MenuDefaults.ShadowElevation,
             ) {
                 Column(
