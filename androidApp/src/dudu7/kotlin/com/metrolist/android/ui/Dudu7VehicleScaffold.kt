@@ -317,6 +317,12 @@ internal fun Dudu7VehicleScaffold(
     LaunchedEffect(selected, radioHost) {
         if (selected == "PHYSICAL_RADIO" && radioHost != null && !fmSelected) radioHost.startFm()
     }
+    val popupGlass = if (prefs.frosted) VehiclePopupGlass(
+        host = context.vehicleHostWindow(),
+        blurDp = prefs.blur,
+        tint = paneColors.surfaceContainerHigh,
+    ) else null
+    CompositionLocalProvider(LocalVehiclePopupGlass provides popupGlass) {
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().onGloballyPositioned {
         backdropSize = it.size
         backdropOrigin = it.positionInRoot()
@@ -529,6 +535,7 @@ internal fun Dudu7VehicleScaffold(
                 }
             }
         }
+    }
     }
 }
 
