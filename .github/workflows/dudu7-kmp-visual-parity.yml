@@ -1,7 +1,7 @@
 name: Dudu7 KMP visual parity
 on:
   push:
-    branches: [feature/kmp-visual-parity-244, fix/kmp-empty-player-246, feature/kmp-glass-coverage-249, fix/kmp-radio-contrast-251, fix/kmp-popup-blur-253, fix/kmp-popup-contrast-255, fix/kmp-radio-logo-actions-257]
+    branches: [feature/kmp-visual-parity-244, fix/kmp-empty-player-246, feature/kmp-glass-coverage-249, fix/kmp-radio-contrast-251, fix/kmp-popup-blur-253, fix/kmp-popup-contrast-255, fix/kmp-radio-logo-actions-257, feature/kmp-integrated-parity]
   workflow_dispatch:
 permissions:
   contents: read
@@ -121,7 +121,7 @@ jobs:
           assert s.count(old) == 1
           p.write_text(s.replace(old, old + '\n        ndk { abiFilters += listOf("x86_64") }'))
           PY
-            bash ../policy/tools/visual/build_with_cache.sh :androidApp:assembleDebug -Pdudu7Preview=true
+            bash ../policy/tools/visual/build_with_cache.sh :androidApp:assembleDebug :androidApp:testDebugUnitTest --tests com.metrolist.android.ui.Dudu7CoverPolicyTest -Pdudu7Preview=true
             apk=$(find androidApp/build/outputs/apk/debug -type f -name '*.apk' | head -n 1)
           fi
           test -s "$apk"
