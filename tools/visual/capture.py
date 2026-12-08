@@ -403,10 +403,28 @@ def station(name, label):
             count = sum(max(abs(a-b) for a,b in zip(pixel,color)) <= 12 for pixel in pixels)
             assert count >= 1500, f"{name}: fixture artwork color {color} not visible in player ({count} pixels)"
 
+def popup_snapshot_count():
+    if a.version != "kmp":
+        return 0
+    return adb("logcat", "-d", "-s", "Dudu7PopupGlass:D").decode(errors="replace").count("Snapshot ready; blurDp=")
+
+def require_popup_snapshot(name, before):
+    if a.version != "kmp" or name.startswith(("glass_zero_", "glass_off_")):
+        return
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if popup_snapshot_count() > before:
+            time.sleep(0.7)
+            return
+        time.sleep(0.5)
+    raise AssertionError(f"{name}: actual host-window blur snapshot not confirmed; fallback is not a pass")
+
 def dialog(name="radio_add_dialog"):
     open_tab("WebRadio")
+    before = popup_snapshot_count()
     tap(("Sender per URL hinzufügen", "Add station by URL"))
     try:
+        require_popup_snapshot(name, before)
         capture(name, require=("Radiosender hinzufügen", "Sender hinzufügen"))
     finally:
         shell("input","keyevent","KEYCODE_BACK")
@@ -414,18 +432,22 @@ def dialog(name="radio_add_dialog"):
 
 def radio_popup(name, action=None):
     open_tab("WebRadio")
+    before = popup_snapshot_count()
     tap(("Senderaktionen",), lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 180)
     try:
         # A popup must be the actual foreground accessibility window.
         wait_node(("Bearbeiten",))
+        require_popup_snapshot(name, before)
         if action is None:
             capture(name, require=("Bearbeiten",), popup=True)
             _, root = xml()
             assert list(nodes(root, ("Löschen",))), "Radio actions menu missing delete item"
         else:
+            before = popup_snapshot_count()
             tap((action,))
             heading = "Radiosender bearbeiten" if action == "Bearbeiten" else "Radiosender löschen?"
             wait_node((heading,))
+            require_popup_snapshot(name, before)
             capture(name, require=(heading,))
     finally:
         # Never save or delete test stations; also recover after failed captures.
