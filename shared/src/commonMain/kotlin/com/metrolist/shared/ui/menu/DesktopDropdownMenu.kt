@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -29,6 +30,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.roundToIntRect
+import com.metrolist.shared.ui.components.LocalPopupBackdropProvider
 import com.metrolist.shared.ui.navigation.LocalNavigationContainerState
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.theme.ComponentShapes
@@ -63,10 +65,13 @@ internal fun DesktopDropdownMenu(
         onDismissRequest = onDismissRequest,
         popupPositionProvider = position,
     ) {
+        val backdrop = LocalPopupBackdropProvider.current?.backdrop(ComponentShapes.MenuExteriorShape)
         Surface(
+            modifier = backdrop ?: Modifier,
             shape = ComponentShapes.MenuExteriorShape,
-            color = MenuDefaults.containerColor,
-            tonalElevation = tonalElevation,
+            color = if (backdrop != null) Color.Transparent else MenuDefaults.containerColor,
+            contentColor = if (backdrop != null) MaterialTheme.colorScheme.onSurface else androidx.compose.material3.contentColorFor(MenuDefaults.containerColor),
+            tonalElevation = if (backdrop != null) 0.dp else tonalElevation,
             shadowElevation = MenuDefaults.ShadowElevation,
         ) {
             Column(
