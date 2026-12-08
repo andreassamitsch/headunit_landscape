@@ -1,5 +1,6 @@
 """Synthetic music metadata for the isolated visual-test APKs, never production data."""
 import sqlite3
+from contextlib import closing
 
 FIXTURE_IDS = ("visual00001", "visual00002", "visual00003")
 ALBUM_ID = "visual-album"
@@ -18,7 +19,7 @@ def insert(db, table, values):
 
 def populate(path, package, audio_size):
     assert audio_size > 0
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA foreign_keys=ON")
         version = db.execute("PRAGMA user_version").fetchone()[0]
         if version not in (38, 69):
@@ -64,7 +65,11 @@ def populate(path, package, audio_size):
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         assert db.execute("SELECT COUNT(*) FROM playlist_song_map WHERE playlistId=?", (PLAYLIST_ID,)).fetchone()[0] == 3
-    with sqlite3.connect(path) as db:
-        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        db.execute("PRAGMA journal_mode=DELETE")
+    # sqlite3 connection context managers commit but do not close connections.
+    # The writer must be closed before reopening a copied Android WAL database.
+    with closing(sqlite3.connect(path, isolation_level=None)) as db:
+        checkpoint = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        assert checkpoint[0] == 0, f"Fixture checkpoint busy: {checkpoint}"
+        mode = db.execute("PRAGMA journal_mode=DELETE").fetchone()[0]
+        assert mode == "delete", f"Fixture journal mode not reset: {mode}"
     return version

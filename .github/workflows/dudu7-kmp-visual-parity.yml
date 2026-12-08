@@ -46,6 +46,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/feature/kmp-visual-parity-244' }}
+      - name: Verify SQLite fixture including copied Android WAL before APK build
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile policy/tools/visual/*.py
+          if [[ "${{ matrix.version }}" == legacy ]]; then
+            python3 policy/tools/visual/check_music_fixture.py source/app/schemas/com.metrolist.music.db.InternalDatabase/38.json
+          else
+            python3 policy/tools/visual/check_music_fixture.py source/shared/schemas/com.metrolist.shared.db.MusicDatabase/69.json
+          fi
       - name: Prepare visual fixture and enable KVM
         shell: bash
         run: |
