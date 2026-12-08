@@ -367,7 +367,8 @@ try:
     scenario("radio_blue", lambda: station("radio_blue", "Fixture Blue"))
     scenario("radio_add_dialog", dialog)
     scenario("library", lambda: basic_tab("Bibliothek", ("Library",), "library",
-             ("Playlists", "Alben", "Albums", "Songs", "Titel", "Künstler", "Artists")))
+             ("Playlists", "Alben", "Albums", "Songs", "Titel", "Künstler", "Artists",
+              "Playlists, chip", "Albums, chip", "Artists, chip", "Tracks, chip")))
     scenario("search", lambda: basic_tab("Suche", ("Search",), "search",
              ("Suchen", "Search", "Suche", "Suche in YouTube Music")))
     scenario("history", lambda: basic_tab("Hörverlauf", ("History",), "history",
