@@ -225,17 +225,24 @@ internal fun Dudu7VehicleScaffold(
         )
     }
     val glassAlpha = prefs.glass.coerceIn(0, 100) / 100f
-    // Keep popup/container colors dark and readable, while page backgrounds let
-    // the actual blurred artwork show through. Queue rows use their own glass tint.
+    // Legacy 13.7.83 applies the glass setting to every Material surface
+    // role. Dialogs use surfaceContainerHigh and menus/cards may use
+    // surfaceContainer or surfaceContainerHighest. Leaving those roles
+    // opaque broke glass in independently rendered windows and subviews.
+    // Keep the text/selection palette intact and scope this to Dudu7 only.
+    fun glassSurface(color: Color): Color =
+        androidx.compose.ui.graphics.lerp(color, dominant, 0.12f).copy(alpha = glassAlpha)
     val paneColors = if (prefs.frosted) playerColors.copy(
-        background = playerColors.background.copy(alpha = 0.12f),
-        surface = playerColors.surface.copy(alpha = 0.18f),
-        surfaceDim = playerColors.surfaceDim.copy(alpha = 0.22f),
-        surfaceBright = playerColors.surfaceBright.copy(alpha = 0.65f),
-        surfaceVariant = playerColors.surfaceVariant.copy(alpha = 0.65f),
-        surfaceContainerLowest = playerColors.surfaceContainerLowest.copy(alpha = 0.18f),
-        surfaceContainerLow = playerColors.surfaceContainerLow.copy(alpha = 0.36f),
-        surfaceContainer = playerColors.surfaceContainer.copy(alpha = 0.90f),
+        background = glassSurface(playerColors.background),
+        surface = glassSurface(playerColors.surface),
+        surfaceDim = glassSurface(playerColors.surfaceDim),
+        surfaceBright = glassSurface(playerColors.surfaceBright),
+        surfaceVariant = glassSurface(playerColors.surfaceVariant),
+        surfaceContainerLowest = glassSurface(playerColors.surfaceContainerLowest),
+        surfaceContainerLow = glassSurface(playerColors.surfaceContainerLow),
+        surfaceContainer = glassSurface(playerColors.surfaceContainer),
+        surfaceContainerHigh = glassSurface(playerColors.surfaceContainerHigh),
+        surfaceContainerHighest = glassSurface(playerColors.surfaceContainerHighest),
         surfaceTint = Color.Transparent,
     ) else dynamicPaneBase
     val videoVisible by connection.isVideoViewerVisible.collectAsState()
@@ -314,7 +321,7 @@ internal fun Dudu7VehicleScaffold(
         backdropSize = it.size
         backdropOrigin = it.positionInRoot()
     }) {
-        MaterialTheme(colorScheme = if (prefs.frosted) playerColors else dynamicPaneBase) {
+        MaterialTheme(colorScheme = paneColors) {
             Dudu7UpdateEntry(showButton = false, requestOpen = updateRequest)
             if (sleepTimerOpen) SleepTimerDialog(
                 state = sleepTimer, onDismiss = { sleepTimerOpen = false },
