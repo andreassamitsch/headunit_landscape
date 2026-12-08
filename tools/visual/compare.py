@@ -10,9 +10,10 @@ old, new, out = map(Path, sys.argv[1:])
 out.mkdir(parents=True, exist_ok=True)
 required = ["empty_queue","radio_list","radio_grid","radio_red","radio_blue","radio_add_dialog",
             "library","search","history","home","glass_zero","glass_full","glass_off","portrait"]
-glass_states = ("zero", "full", "off")
+glass_states = ("zero", "mid", "full", "off")
 required += [f"glass_{state}_{area}" for state in glass_states
              for area in ("radio_add", "radio_menu", "radio_edit", "radio_delete", "liked", "history")]
+required += ["glass_mid", "glass_blur_only", "glass_blur_only_radio_menu", "glass_blur_only_radio_edit"]
 kmp_only = ["vehicle_settings"] + [f"glass_{state}_settings" for state in glass_states]
 def load(folder):
     f = folder / "result.json"
@@ -63,12 +64,28 @@ for version, folder, records in (("legacy",old,left),("kmp",new,right)):
             continue
         images = [Image.open(folder/(n+".png")).convert("RGB") for n in names]
         w,h = images[0].size
-        panel = Image.new("RGB",(3*w,h+32),"#151515")
+        panel = Image.new("RGB",(len(images)*w,h+32),"#151515")
         draw = ImageDraw.Draw(panel)
         for i,(state,im) in enumerate(zip(glass_states,images)):
             draw.text((i*w+8,8),f"{version}: glass {state}",fill="white")
             panel.paste(im,(i*w,32))
         filename = f"{version}-{area}-glass-states.png"
+        panel.save(out/filename)
+        report.append(f"- {filename}")
+report += ["", "## Isolated blur (same zero tint, 0 vs 24 dp)"]
+for version, folder, records in (("legacy",old,left),("kmp",new,right)):
+    for suffix in ("", "_radio_menu", "_radio_edit"):
+        names = ["glass_zero"+suffix, "glass_blur_only"+suffix]
+        if not all(records.get(n,{}).get("status") == "captured" and (folder/(n+".png")).is_file() for n in names):
+            continue
+        images = [Image.open(folder/(n+".png")).convert("RGB") for n in names]
+        w,h = images[0].size
+        panel = Image.new("RGB",(2*w,h+32),"#151515")
+        draw = ImageDraw.Draw(panel)
+        for i,im in enumerate(images):
+            draw.text((i*w+8,8),f"{version}: glass tint 0, blur {24*i} dp",fill="white")
+            panel.paste(im,(i*w,32))
+        filename = f"{version}-blur-only{suffix}.png"
         panel.save(out/filename)
         report.append(f"- {filename}")
 report += [
