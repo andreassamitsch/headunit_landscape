@@ -55,7 +55,7 @@ for name in kmp_only:
 # Differences in RGB alone are not proof of actual blur or readability.
 report += ["", "## Glass state triptychs (manual review required)"]
 for version, folder, records in (("legacy",old,left),("kmp",new,right)):
-    areas = ["radio_menu","radio_edit","radio_delete","liked","history"]
+    areas = ["radio_add","radio_menu","radio_edit","radio_delete","liked","history"]
     if version == "kmp": areas.append("settings")
     for area in areas:
         names = [f"glass_{state}_{area}" for state in glass_states]
