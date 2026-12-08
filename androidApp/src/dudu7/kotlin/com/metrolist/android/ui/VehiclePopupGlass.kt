@@ -132,7 +132,7 @@ private fun popupBackdrop(glass: VehiclePopupGlass, shape: Shape): Modifier {
                     (sample.origin.y - position.y).roundToInt()),
                     dstSize = sample.size, filterQuality = FilterQuality.Medium)
                 // Keep foreground legible over light covers/controls.
-                drawRect(Color.Black.copy(alpha = 0.62f))
+                drawRect(Color.Black.copy(alpha = 0.62f * glass.tint.alpha))
                 drawRect(glass.tint)
                 if (drawn.compareAndSet(false, true)) {
                     android.util.Log.d("Dudu7PopupGlass", "Backdrop drawn; blurDp=" + glass.blurDp)
