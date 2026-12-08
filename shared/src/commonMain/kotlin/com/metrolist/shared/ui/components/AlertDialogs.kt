@@ -60,20 +60,21 @@ fun AlertDialog(
             Box(if (outlineActions) Modifier.focusOutline(CircleShape) else Modifier) { WithDensity(density, slot) }
         }
     }
+    val backdrop = LocalPopupBackdropProvider.current?.backdrop(shape)
     MaterialAlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = action(confirmButton),
-        modifier = modifier.popupMotion(),
+        modifier = modifier.popupMotion().then(backdrop ?: Modifier),
         dismissButton = dismissButton?.let(action),
         icon = icon?.let(scaled),
         title = title?.let(scaled),
         text = text?.let(scaled),
         shape = shape,
-        containerColor = containerColor,
+        containerColor = if (backdrop != null) Color.Transparent else containerColor,
         iconContentColor = iconContentColor,
         titleContentColor = titleContentColor,
         textContentColor = textContentColor,
-        tonalElevation = tonalElevation,
+        tonalElevation = if (backdrop != null) Dp(0f) else tonalElevation,
         properties = properties,
     )
 }
