@@ -356,6 +356,48 @@ def dialog():
     capture("radio_add_dialog", require=("Stream-, M3U- oder PLS-Adresse", "Stream URL", "Sender hinzufügen", "Radiosender hinzufügen"))
     shell("input","keyevent","KEYCODE_BACK")
 
+def radio_popup(name, action=None):
+    open_tab("WebRadio")
+    tap(("Senderaktionen",), lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 180)
+    try:
+        # A popup must be the actual foreground accessibility window.
+        wait_node(("Bearbeiten",))
+        if action is None:
+            capture(name, require=("Bearbeiten",))
+        else:
+            tap((action,))
+            heading = "Radiosender bearbeiten" if action == "Bearbeiten" else "Radiosender löschen?"
+            wait_node((heading,))
+            capture(name, require=(heading,))
+    finally:
+        # Never save or delete test stations; also recover after failed captures.
+        shell("input", "keyevent", "KEYCODE_BACK")
+        time.sleep(1.5)
+
+def library_liked(name):
+    open_tab("Bibliothek", ("Library",))
+    tap(("Liked", "Songs, die ich mag", "Favorite songs"), lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 150)
+    time.sleep(3)
+    # Verify a detail page (not just the parent tab or the library card).
+    data, root = xml()
+    chips = list(nodes(root, ("Playlists, chip", "Playlists", "Tracks, chip"),
+                       lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 110 and y2 < 300))
+    if chips:
+        raise AssertionError("Library filter row still visible; liked detail not confirmed")
+    capture(name, require=("Liked", "Songs, die ich mag", "Favorite songs", "Liked songs"),
+            region=lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 110)
+
+def glass_subviews(state):
+    for suffix, action in (("menu", None), ("edit", "Bearbeiten"), ("delete", "Löschen")):
+        name = f"glass_{state}_radio_{suffix}"
+        scenario(name, lambda n=name, a=action: radio_popup(n, a))
+    scenario(f"glass_{state}_liked", lambda: library_liked(f"glass_{state}_liked"))
+    scenario(f"glass_{state}_history", lambda: basic_tab("Hörverlauf", ("History",), f"glass_{state}_history",
+             ("Local", "Listening history", "Hörverlauf", "History", "No play history yet")))
+    if a.version == "kmp":
+        scenario(f"glass_{state}_settings", lambda: basic_tab("Einstellungen", ("Settings",),
+                 f"glass_{state}_settings", ("Dudu7-Oberfläche",)))
+
 def empty_queue():
     open_tab("Warteschlange", ("Queue",))
     capture("empty_queue", require=("Noch keine Wiedergabe",), region=lambda x1,y1,x2,y2: x2 <= 640)
@@ -404,12 +446,16 @@ try:
     seed(glass=0, blur=0, frost=True)
     start()
     scenario("glass_zero", lambda: station("glass_zero", "Fixture Red"))
+    glass_subviews("zero")
     seed(glass=100, blur=24, frost=True)
     start()
     scenario("glass_full", lambda: station("glass_full", "Fixture Red"))
+    glass_subviews("full")
     seed(frost=False)
     start()
     scenario("glass_off", lambda: station("glass_off", "Fixture Red"))
+    glass_subviews("off")
+    open_tab("WebRadio")
     configure(portrait=True)
     time.sleep(3)
     wait_for_focus()
