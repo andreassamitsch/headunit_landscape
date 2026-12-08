@@ -34,6 +34,7 @@ def populate(path, package, audio_size):
                      likedDate=STAMP, inLibrary=STAMP, isLocal=1)
         if version == 69:
             album["tracksComplete"] = 1
+            album["otherVersions"] = "[]"
         insert(db, "album", album)
         insert(db, "album_artist_map", dict(albumId=ALBUM_ID, artistId=ARTIST_ID, order=0))
         insert(db, "playlist", dict(id=PLAYLIST_ID, name="Visual Fixture Playlist",
@@ -58,7 +59,7 @@ def populate(path, package, audio_size):
             insert(db, "playlist_song_map", dict(id=8100+index, playlistId=PLAYLIST_ID,
                                                  songId=song_id, position=index))
             insert(db, "lyrics", dict(id=song_id,
-                                     lyrics="[00:00.00] Visual fixture line one\\n[00:04.00] Visual fixture line two",
+                                     lyrics="[00:00.00] Visual fixture line one\n[00:04.00] Visual fixture line two",
                                      provider="Unknown"))
         if version == 69:
             assert db.execute("SELECT COUNT(*) FROM cached_audio WHERE songId LIKE 'visual0000%'").fetchone()[0] == 3

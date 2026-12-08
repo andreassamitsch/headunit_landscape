@@ -13,7 +13,7 @@ required = ["empty_queue","radio_list","radio_grid","radio_red","radio_blue","ra
 glass_states = ("zero", "mid", "full", "off")
 required += [f"glass_{state}_{area}" for state in glass_states
              for area in ("radio_add", "radio_menu", "radio_edit", "radio_delete", "liked", "history")]
-required += ["music_playlist", "music_album", "music_artist", "music_player", "music_queue", "music_skip", "music_lyrics", "music_cover_return"]
+required += ["music_playlist", "music_playlist_tracks", "music_album", "music_album_tracks", "music_artist", "music_artist_tracks", "music_player", "music_queue", "music_skip", "music_lyrics", "music_cover_return"]
 required += ["radio_red_active_grid", "radio_blue_active_grid", "glass_mid", "glass_blur_only", "glass_blur_only_radio_menu", "glass_blur_only_radio_edit"]
 kmp_only = ["vehicle_settings"] + [f"glass_{state}_{area}" for state in glass_states for area in ("settings", "sleep_timer", "liked_menu")]
 def load(folder):

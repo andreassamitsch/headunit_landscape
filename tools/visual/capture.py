@@ -455,23 +455,90 @@ def radio_popup(name, action=None):
         shell("input", "keyevent", "KEYCODE_BACK")
         time.sleep(1.5)
 
-def library_liked(name):
+# These labels and their pane positions are from the captured #24 UI trees.
+LIBRARY_FILTERS = (("Playlists",), ("Songs", "Titel", "Tracks"), ("Alben", "Albums"),
+                   ("Künstler", "Artists"), ("Podcasts",))
+LIKED_LABELS = ("Liked", "Songs, die ich mag", "Gelikte Songs", "Favorite songs", "Liked songs")
+TRACK_LABELS = tuple(f"Visual Fixture Track {i}" for i in range(1, 4))
+def right_content(x1,y1,x2,y2):
+    return x1 >= 640 and y1 >= 115
+def filter_region(x1,y1,x2,y2):
+    return x1 >= 640 and 115 <= y1 < 300
+def chip_labels(labels):
+    return tuple(labels) + tuple(label + ", chip" for label in labels)
+def visible_filters(root):
+    return [(group, node) for group in LIBRARY_FILTERS
+            if (node := next(nodes(root, chip_labels(group), filter_region), None)) is not None]
+def tap_node(n):
+    x1,y1,x2,y2 = bounds(n)
+    shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+    time.sleep(1.5)
+def scroll_right(up=False):
+    assert_display()
+    assert app_focused(), "Cannot scroll outside app"
+    start_y, end_y = (350, 630) if up else (630, 350)
+    shell("input", "swipe", "1000", str(start_y), "1000", str(end_y), "480")
+    time.sleep(1.2)
+def find_scrolling(labels, region=right_content, attempts=6):
+    for attempt in range(attempts):
+        try:
+            return wait_node(labels, region, seconds=4)
+        except AssertionError:
+            if attempt + 1 == attempts: raise
+            scroll_right()
+def library_root():
     open_tab("Bibliothek", ("Library",))
-    tap(("Liked", "Songs, die ich mag", "Gelikte Songs", "Favorite songs"), lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 150)
-    time.sleep(3)
-    # Verify a detail page (not just the parent tab or the library card).
-    data, root = xml()
-    chips = list(nodes(root, ("Playlists, chip", "Playlists", "Tracks, chip"),
-                       lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 110 and y2 < 300))
-    if chips:
-        raise AssertionError("Library filter row still visible; liked detail not confirmed")
-    capture(name, require=("Liked", "Songs, die ich mag", "Gelikte Songs", "Favorite songs", "Liked songs"),
-            region=lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 110)
+    for attempt in range(5):
+        _, root = xml()
+        filters = visible_filters(root)
+        if len(filters) >= 3:
+            return root
+        # Legacy album/artist/song subfilters show only the selected removable chip.
+        if a.version == "legacy" and len(filters) == 1:
+            tap_node(filters[0][1])
+            continue
+        back = next(nodes(root, ("Back", "Zurück", "Navigate up"), filter_region), None)
+        if back is not None:
+            tap_node(back)
+        elif attempt < 2:
+            scroll_right(up=True)
+        else:
+            shell("input", "keyevent", "KEYCODE_BACK")
+            time.sleep(1.5)
+            assert app_focused(), "Back left tested app"
+            open_tab("Bibliothek", ("Library",))
+    raise AssertionError("Library filter row not reached")
+def library_item(labels, filters):
+    root = library_root()
+    target = next(nodes(root, labels, right_content), None)
+    if target is None:
+        filter_node = next(nodes(root, chip_labels(filters), filter_region), None)
+        assert filter_node is not None, f"Missing library filter: {filters}"
+        parents = {child: parent for parent in root.iter() for child in parent}
+        current = filter_node
+        selected = False
+        for _ in range(3):
+            if current.get("selected") == "true" or current.get("checked") == "true":
+                selected = True
+                break
+            current = parents.get(current)
+            if current is None: break
+        if not selected:
+            tap_node(filter_node)
+        # Filled playlists extend beyond the first grid viewport on both versions.
+        target = find_scrolling(labels)
+    tap_node(target)
+def library_liked(name):
+    library_item(LIKED_LABELS, ("Playlists",))
+    wait_node(LIKED_LABELS, right_content)
+    _, root = xml()
+    assert len(visible_filters(root)) < 3, "Library filter row still visible; liked detail not confirmed"
+    capture(name, require=LIKED_LABELS, region=right_content)
 
 def liked_menu(name):
     library_liked(name + "_detail")
     before = popup_snapshot_count()
-    tap(("Mehr Optionen", "More options"), lambda x1,y1,x2,y2: x1 >= 640 and y1 < 230)
+    tap(("Mehr Optionen", "More options", "More actions", "Mehr Aktionen"), lambda x1,y1,x2,y2: x1 >= 640 and 115 <= y1 < 230)
     try:
         labels = ("Als Nächstes abspielen", "Play next",
                   "Zur Warteschlange hinzufügen", "Add to queue",
@@ -519,19 +586,16 @@ def seed_music_library():
     print(f"Seeded synthetic music library schema {version}", flush=True)
 
 def music_detail(name, filters, title, *, track_required=True):
-    open_tab("Bibliothek", ("Library",))
-    # Filter chips can be exposed as either text or accessibility descriptions.
-    labels = tuple(filters) + tuple(label + ", chip" for label in filters)
-    tap(labels, lambda x1,y1,x2,y2: x1 >= 590 and y1 < 300)
-    tap((title,), lambda x1,y1,x2,y2: x1 >= 590 and y1 >= 120)
-    right = lambda x1,y1,x2,y2: x1 >= 590 and y1 >= 110
-    wait_node((title,), right)
-    if track_required:
-        wait_node(("Visual Fixture Track 1", "Visual Fixture Track 2", "Visual Fixture Track 3"), right, seconds=30)
-    capture(name, require=(title,), region=right)
-    # A library-card screenshot must not count as a detail screen.
+    library_item((title,), filters)
+    wait_node((title,), right_content)
     _, root = xml()
-    assert not list(nodes(root, labels, lambda x1,y1,x2,y2: x1 >= 590 and y1 < 300)), "Library filter still visible"
+    assert len(visible_filters(root)) < 3, "Library filter row still visible; detail not confirmed"
+    capture(name, require=(title,), region=right_content)
+    if track_required:
+        # Legacy album artwork and KMP artist headers occupy a full viewport.
+        # Keep the header screenshot, then capture actual track rows separately.
+        find_scrolling(TRACK_LABELS)
+        capture(name + "_tracks", require=TRACK_LABELS, region=right_content)
     shell("input", "keyevent", "KEYCODE_BACK")
     time.sleep(1.5)
 
@@ -585,18 +649,24 @@ def music_playback():
     library_liked("music_liked_detail")
     right = lambda x1,y1,x2,y2: x1 >= 590 and y1 >= 150
     left = lambda x1,y1,x2,y2: x2 <= 660
-    tap(("Visual Fixture Track 1",), right)
-    wait_node(("Visual Fixture Track 1",), left, seconds=45)
+    first = find_scrolling(TRACK_LABELS, right)
+    _, root = xml()
+    visible = sorted(nodes(root, TRACK_LABELS, right), key=lambda node: bounds(node)[1])
+    first = visible[0] if visible else first
+    initial = next(t for t in (first.get("text"), first.get("content-desc")) if t in TRACK_LABELS)
+    remaining = tuple(t for t in TRACK_LABELS if t != initial)
+    tap_node(first)
+    wait_node((initial,), left, seconds=45)
     wait_playing_progress("music_player")
     open_tab("Warteschlange", ("Queue",))
-    wait_node(("Visual Fixture Track 2",), right)
-    wait_node(("Visual Fixture Track 3",), right)
-    capture("music_queue", require=("Visual Fixture Track 2",), region=right)
-    capture("music_player", require=("Visual Fixture Track 1",), region=left)
+    for title in remaining:
+        wait_node((title,), right)
+    capture("music_queue", require=remaining, region=right)
+    capture("music_player", require=(initial,), region=left)
     tap(("Nächster Titel", "Next"), left)
-    wait_node(("Visual Fixture Track 2", "Visual Fixture Track 3"), left)
+    wait_node(remaining, left)
     wait_playing_progress("music_skip")
-    capture("music_skip", require=("Visual Fixture Track 2", "Visual Fixture Track 3"), region=left)
+    capture("music_skip", require=remaining, region=left)
     # Fixed cover centre in the locked 1280x720 vehicle profile.
     shell("input", "tap", "320", "210")
     wait_node(("Visual fixture line one", "Visual fixture line two"), left, seconds=30)
@@ -608,7 +678,7 @@ def music_playback():
     time.sleep(2)
     _, root = xml()
     assert not list(nodes(root, ("Visual fixture line one", "Visual fixture line two"), left)), "Lyrics did not close"
-    capture("music_cover_return", require=("Visual Fixture Track 2", "Visual Fixture Track 3"), region=left)
+    capture("music_cover_return", require=remaining, region=left)
 
 def glass_subviews(state):
     scenario(f"glass_{state}_radio_add", lambda: dialog(f"glass_{state}_radio_add"))

@@ -2,12 +2,14 @@ name: Dudu7 KMP visual parity
 on:
   push:
     branches: [feature/kmp-visual-parity-244, fix/kmp-empty-player-246, feature/kmp-glass-coverage-249, fix/kmp-radio-contrast-251, fix/kmp-popup-blur-253, fix/kmp-popup-contrast-255, fix/kmp-radio-logo-actions-257, feature/kmp-integrated-parity]
+    paths-ignore:
+      - '.github/workflows/dudu7-visual-evidence.yml'
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: dudu7-visual-parity-244
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   capture:
     name: Capture ${{ matrix.version }}
@@ -146,6 +148,12 @@ jobs:
           sed -n '1,4p' "$GITHUB_WORKSPACE/test-apk/badging.txt"
           ./gradlew --stop || true
           find . -type d -name build -prune -exec rm -rf {} +
+      - name: Retain isolated debug APK for repeat tests
+        uses: actions/upload-artifact@v6
+        with:
+          name: visual-test-apk-${{ matrix.version }}-${{ github.run_id }}
+          path: test-apk/
+          retention-days: 3
       - name: Preserve APK metadata
         run: mkdir -p results && cp test-apk/badging.txt results/
       - name: Start API 33 emulator and capture real app screens

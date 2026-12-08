@@ -28,10 +28,12 @@ def check(path):
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
         assert db.execute("SELECT id FROM song ORDER BY id").fetchall() == [(i,) for i in FIXTURE_IDS]
         assert db.execute("SELECT count(*) FROM lyrics").fetchone()[0] == 3
+        assert all(len(row[0].splitlines()) == 2 for row in db.execute("SELECT lyrics FROM lyrics"))
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.execute("SELECT identity_hash FROM room_master_table WHERE id=42").fetchone()[0] == schema["identityHash"]
         if schema["version"] == 69:
+            assert db.execute("SELECT tracksComplete, otherVersions FROM album").fetchone() == (1, "[]")
             assert db.execute("SELECT count(*) FROM cached_audio WHERE kind='DOWNLOAD'").fetchone()[0] == 3
 
 with tempfile.TemporaryDirectory() as work:
