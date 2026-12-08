@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: dudu7-visual-parity-244
   cancel-in-progress: true
@@ -95,7 +96,63 @@ jobs:
             ffmpeg -version | sed -n '1p'
             echo 'Visual preflight complete'
           } 2>&1 | tee results/preflight.log
+      # Reuse only the pinned #26 artifacts if all APK-relevant tree entries
+      # are identical. An expired or invalid artifact falls back to compilation.
+      - uses: actions/checkout@v6
+        with:
+          ref: d806b8b5b55a7cc9ca5ecdbcb6bdb590ce317364
+          path: apk-baseline
+          persist-credentials: false
+          sparse-checkout: tools/visual
+      - name: Check APK source compatibility
+        id: compatibility
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+          allowed = {
+              "tools/visual/capture.py", "tools/visual/music_fixture.py",
+              "tools/visual/check_music_fixture.py", "tools/visual/compare.py",
+              ".github/workflows/dudu7-visual-evidence.yml",
+              ".github/workflows/dudu7-kmp-visual-parity.yml",
+          }
+          def tree(repo):
+              entries = subprocess.check_output(["git", "-C", repo, "ls-tree", "-r", "-z", "HEAD"]).split(b"\0")
+              return {entry for entry in entries if entry and entry.split(b"\t", 1)[1].decode() not in allowed}
+          compatible = tree("policy") == tree("apk-baseline")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"compatible={str(compatible).lower()}\n")
+          print("APK-relevant tree identical:", compatible)
+          PY
+      - name: Retrieve compatible isolated APK from run 26
+        id: restore_apk
+        if: steps.compatibility.outputs.compatible == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v6
+        with:
+          run-id: 48152238009
+          github-token: ${{ github.token }}
+          name: visual-test-apk-${{ matrix.version }}-48152238009
+          path: test-apk/
+      - name: Validate recovered APK
+        id: apk_reuse
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.restore_apk.outcome }}" == success && -s test-apk/visual.apk && -s test-apk/badging.txt ]] && unzip -tq test-apk/visual.apk >/dev/null; then
+            tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+            "$tools/aapt" dump badging test-apk/visual.apk > test-apk/verified-badging.txt
+            if cmp -s test-apk/badging.txt test-apk/verified-badging.txt; then
+              echo "reused=true" >> "$GITHUB_OUTPUT"
+              echo "Reused APK from run 48152238009; source compatibility and APK badging verified"
+              sha256sum test-apk/visual.apk | tee results/reused-apk.sha256
+              exit 0
+            fi
+          fi
+          echo "reused=false" >> "$GITHUB_OUTPUT"
+          rm -rf test-apk/
       - name: Build isolated x86_64 visual-test APK (never release)
+        if: steps.apk_reuse.outputs.reused != 'true'
         env:
           VERSION: ${{ matrix.version }}
           SENTRY_IGNORE_ERRORS: 'true'

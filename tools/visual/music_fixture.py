@@ -1,5 +1,6 @@
 """Synthetic music metadata for the isolated visual-test APKs, never production data."""
 import sqlite3
+import json
 from contextlib import closing
 
 FIXTURE_IDS = ("visual00001", "visual00002", "visual00003")
@@ -27,8 +28,22 @@ def populate(path, package, audio_size):
         # Use the same app-private cover format as the visual radio fixtures.
         red = f"file:///data/user/0/{package}/files/radio_logos/visual-red_fixture.png"
         blue = f"file:///data/user/0/{package}/files/radio_logos/visual-blue_fixture.png"
-        insert(db, "artist", dict(id=ARTIST_ID, name="Visual Fixture Artist", thumbnailUrl=blue,
-                                  lastUpdateTime=STAMP, bookmarkedAt=STAMP, isLocal=1))
+        artist = dict(id=ARTIST_ID, name="Visual Fixture Artist", thumbnailUrl=blue,
+                      lastUpdateTime=STAMP, bookmarkedAt=STAMP, isLocal=1)
+        if version == 38:
+            # EmbeddedArtistScreen needs an actual cached ArtistPage DTO,
+            # not only ArtistEntity. Match legacy ArtistPageCache.kt.
+            artist["cachedPageJson"] = json.dumps({
+                "artist": {"id": ARTIST_ID, "title": artist["name"], "thumbnail": blue},
+                "sections": [{"title": "Songs", "items": [
+                    {"type": "song", "id": song_id, "title": f"Visual Fixture Track {index+1}",
+                     "thumbnail": red if index % 2 == 0 else blue, "duration": 240,
+                     "artists": [{"id": ARTIST_ID, "name": artist["name"]}],
+                     "album": {"id": ALBUM_ID, "name": "Visual Fixture Album"}}
+                    for index, song_id in enumerate(FIXTURE_IDS)]}],
+                "isSubscribed": True,
+            })
+        insert(db, "artist", artist)
         album = dict(id=ALBUM_ID, title="Visual Fixture Album", year=2026, thumbnailUrl=red,
                      songCount=3, duration=720, lastUpdateTime=STAMP, bookmarkedAt=STAMP,
                      likedDate=STAMP, inLibrary=STAMP, isLocal=1)

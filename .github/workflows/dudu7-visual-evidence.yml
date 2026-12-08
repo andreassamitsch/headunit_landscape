@@ -1,8 +1,5 @@
 name: Dudu7 visual evidence inspection
 on:
-  push:
-    branches: [feature/kmp-integrated-parity]
-    paths: ['.github/workflows/dudu7-visual-evidence.yml']
   workflow_dispatch:
     inputs:
       run_id:

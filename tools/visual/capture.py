@@ -85,6 +85,39 @@ def datastore(values):
         out.extend(length_field(1, length_field(1, k.encode()) + length_field(2, value)))
     return bytes(out)
 
+def read_varint(data, offset):
+    value = 0
+    for shift in range(0, 70, 7):
+        assert offset < len(data), "Truncated DataStore varint"
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 127) << shift
+        if byte < 128:
+            return value, offset
+    raise AssertionError("Invalid DataStore varint")
+
+def replace_datastore_entry(data, key, value):
+    # Preferences proto has a repeated length-delimited map field. Preserve
+    # every unmodified entry byte-for-byte; never replace the whole settings file.
+    output = bytearray()
+    offset = 0
+    while offset < len(data):
+        start = offset
+        tag, offset = read_varint(data, offset)
+        assert tag == 10, "Unreviewed DataStore map field"
+        length, offset = read_varint(data, offset)
+        end = offset + length
+        assert end <= len(data), "Truncated DataStore entry"
+        entry = data[offset:end]
+        field, pos = read_varint(entry, 0)
+        assert field == 10, "Unreviewed DataStore map key"
+        size, pos = read_varint(entry, pos)
+        assert pos + size <= len(entry), "Truncated DataStore key"
+        if entry[pos:pos+size].decode() != key:
+            output.extend(data[start:end])
+        offset = end
+    return bytes(output) + datastore({key: value})
+
 def fixture():
     folder = out / "fixture"
     folder.mkdir(exist_ok=True)
@@ -510,24 +543,27 @@ def library_root():
     raise AssertionError("Library filter row not reached")
 def library_item(labels, filters):
     root = library_root()
-    target = next(nodes(root, labels, right_content), None)
-    if target is None:
-        filter_node = next(nodes(root, chip_labels(filters), filter_region), None)
-        assert filter_node is not None, f"Missing library filter: {filters}"
-        parents = {child: parent for parent in root.iter() for child in parent}
-        current = filter_node
-        selected = False
-        for _ in range(3):
-            if current.get("selected") == "true" or current.get("checked") == "true":
-                selected = True
-                break
-            current = parents.get(current)
-            if current is None: break
-        if not selected:
-            tap_node(filter_node)
-        # Filled playlists extend beyond the first grid viewport on both versions.
-        target = find_scrolling(labels)
+    # Do not mistake an album-card artist subtitle for the actual artist card.
+    # Always select the requested collection before resolving a target.
+    filter_node = next(nodes(root, chip_labels(filters), filter_region), None)
+    assert filter_node is not None, f"Missing library filter: {filters}"
+    parents = {child: parent for parent in root.iter() for child in parent}
+    current = filter_node
+    selected = False
+    for _ in range(4):
+        if current.get("selected") == "true" or current.get("checked") == "true":
+            selected = True
+            break
+        current = parents.get(current)
+        if current is None: break
+    if not selected:
+        tap_node(filter_node)
+    # Reject the secondary album "Liked" filter and the tab/header region.
+    def item_region(x1,y1,x2,y2):
+        return right_content(x1,y1,x2,y2) and y1 >= (300 if labels == LIKED_LABELS else 235)
+    target = find_scrolling(labels, item_region)
     tap_node(target)
+
 def library_liked(name):
     library_item(LIKED_LABELS, ("Playlists",))
     wait_node(LIKED_LABELS, right_content)
@@ -581,6 +617,13 @@ def seed_music_library():
         for song_id in FIXTURE_IDS:
             seed_file(f"files/downloads/{song_id}.mp3", audio)
     version = populate(host_db, package, len(audio))
+    if version == 69:
+        # The first empty-player launch has already run one-time DB like recovery.
+        # Reset only the marker in this isolated app, leaving all other preferences intact.
+        key = "databaseLikesRecoveryVersion"
+        preference_path = "files/datastore/settings.preferences_pb"
+        existing = adb("exec-out", "run-as", package, "cat", preference_path)
+        seed_file(preference_path, replace_datastore_entry(existing, key, 0))
     seed_file(db_path, host_db.read_bytes())
     shell("run-as", package, "rm", "-f", db_path + "-wal", db_path + "-shm")
     print(f"Seeded synthetic music library schema {version}", flush=True)
@@ -669,12 +712,23 @@ def music_playback():
     capture("music_skip", require=remaining, region=left)
     # Fixed cover centre in the locked 1280x720 vehicle profile.
     shell("input", "tap", "320", "210")
-    wait_node(("Visual fixture line one", "Visual fixture line two"), left, seconds=30)
+    lyrics_labels = ("Visual fixture line one", "Visual fixture line two")
+    try:
+        wait_node(lyrics_labels, left, seconds=8 if a.version == "legacy" else 30)
+    except AssertionError:
+        if a.version != "legacy":
+            raise
+        # The legacy Thumbnail has its own double-tap pointer handler;
+        # the surrounding clickable cover pane is the legacy lyrics target.
+        # Record the centre-tap miss rather than silently treating it as success.
+        (out / "legacy-cover-centre-tap.txt").write_text("Lyrics text not exposed after centre tap; trying surrounding clickable pane.\n")
+        shell("input", "tap", "45", "210")
+        wait_node(lyrics_labels, left, seconds=30)
     capture("music_lyrics", require=("Visual fixture line one", "Visual fixture line two"), region=left)
     if a.version == "kmp":
         tap(("Zurück zum Cover",), left)
     else:
-        shell("input", "tap", "320", "210")
+        shell("input", "tap", "45", "210")
     time.sleep(2)
     _, root = xml()
     assert not list(nodes(root, ("Visual fixture line one", "Visual fixture line two"), left)), "Lyrics did not close"
@@ -728,7 +782,7 @@ try:
     scenario("music_playlist", lambda: music_detail("music_playlist", ("Playlists",), "Visual Fixture Playlist"))
     scenario("music_album", lambda: music_detail("music_album", ("Alben", "Albums"), "Visual Fixture Album"))
     scenario("music_artist", lambda: music_detail("music_artist", ("Künstler", "Artists"), "Visual Fixture Artist"))
-    scenario("music_player", music_playback)
+    scenario("music_playback_flow", music_playback)
     scenario("radio_list", radio_list)
     scenario("radio_grid", radio_grid)
     scenario("radio_red", lambda: station("radio_red", "Fixture Red"))

@@ -32,6 +32,11 @@ def check(path):
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.execute("SELECT identity_hash FROM room_master_table WHERE id=42").fetchone()[0] == schema["identityHash"]
+        if schema["version"] == 38:
+            page = json.loads(db.execute("SELECT cachedPageJson FROM artist").fetchone()[0])
+            assert page["artist"]["title"] == "Visual Fixture Artist"
+            assert [item["id"] for item in page["sections"][0]["items"]] == list(FIXTURE_IDS)
+            assert all(item["type"] == "song" for item in page["sections"][0]["items"])
         if schema["version"] == 69:
             assert db.execute("SELECT tracksComplete, otherVersions FROM album").fetchone() == (1, "[]")
             assert db.execute("SELECT count(*) FROM cached_audio WHERE kind='DOWNLOAD'").fetchone()[0] == 3
