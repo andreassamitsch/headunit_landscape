@@ -4,6 +4,7 @@ package com.metrolist.shared.ui.components
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -83,7 +84,8 @@ fun FabMenuPopup(
                     }
                 }
             Popup(positionProvider, onDismissRequest) {
-                // No container: the DropdownMenuGroup inside draws its own, as with Material's DropdownMenuPopup.
+                // Optional single backdrop beneath the existing grouped cards.
+                val backdrop = LocalPopupBackdropProvider.current?.backdrop(RoundedCornerShape(20.dp))
                 Column(
                     modifier =
                         Modifier
@@ -93,12 +95,20 @@ fun FabMenuPopup(
                                 max = 400.dp,
                             ).width(IntrinsicSize.Max)
                             .heightIn(max = 720.dp)
+                            .then(backdrop ?: Modifier)
                             .padding(8.dp),
                     content = content,
                 )
             }
         }
     } else {
-        MaterialDropdownMenuPopup(expanded, onDismissRequest, content = content)
+        MaterialDropdownMenuPopup(expanded, onDismissRequest) {
+            val backdrop = LocalPopupBackdropProvider.current?.backdrop(RoundedCornerShape(20.dp))
+            if (backdrop == null) {
+                content()
+            } else {
+                Column(modifier = backdrop, content = content)
+            }
+        }
     }
 }
