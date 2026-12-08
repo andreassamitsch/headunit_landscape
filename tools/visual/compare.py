@@ -14,7 +14,7 @@ glass_states = ("zero", "mid", "full", "off")
 required += [f"glass_{state}_{area}" for state in glass_states
              for area in ("radio_add", "radio_menu", "radio_edit", "radio_delete", "liked", "history")]
 required += ["radio_red_active_grid", "radio_blue_active_grid", "glass_mid", "glass_blur_only", "glass_blur_only_radio_menu", "glass_blur_only_radio_edit"]
-kmp_only = ["vehicle_settings"] + [f"glass_{state}_settings" for state in glass_states]
+kmp_only = ["vehicle_settings"] + [f"glass_{state}_{area}" for state in glass_states for area in ("settings", "sleep_timer")]
 def load(folder):
     f = folder / "result.json"
     return json.loads(f.read_text())["scenarios"] if f.is_file() else {}
@@ -46,7 +46,7 @@ for name in required:
     else:
         missing.append(name)
     report.append(f"| {name} | {ls} | {rs} | {metric} |")
-report += ["","## KMP-only deliberate change: settings tab"]
+report += ["","## KMP-only capture paths: settings and sleep timer"]
 for name in kmp_only:
     status = right.get(name,{}).get("status","missing")
     report.append(f"- {name}: {status}")
@@ -57,7 +57,7 @@ for name in kmp_only:
 report += ["", "## Glass state triptychs (manual review required)"]
 for version, folder, records in (("legacy",old,left),("kmp",new,right)):
     areas = ["radio_add","radio_menu","radio_edit","radio_delete","liked","history"]
-    if version == "kmp": areas.append("settings")
+    if version == "kmp": areas.extend(("settings", "sleep_timer"))
     for area in areas:
         names = [f"glass_{state}_{area}" for state in glass_states]
         if not all(records.get(n,{}).get("status") == "captured" and (folder/(n+".png")).is_file() for n in names):
