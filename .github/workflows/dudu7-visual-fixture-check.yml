@@ -1,0 +1,38 @@
+name: Dudu7 visual fixture contract
+on:
+  push:
+    branches: [feature/kmp-integrated-parity]
+    paths:
+      - '.github/workflows/dudu7-visual-fixture-check.yml'
+      - 'tools/visual/music_fixture.py'
+      - 'tools/visual/check_music_fixture.py'
+      - 'tools/visual/legacy_audio_fixture.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/visual
+            shared/schemas/com.metrolist.shared.db.MusicDatabase/69.json
+      - uses: actions/checkout@v6
+        with:
+          ref: e1d64136c9321bb5202fc36674dcbbc406784b33
+          path: legacy
+          persist-credentials: false
+          sparse-checkout: |
+            app/schemas/com.metrolist.music.db.InternalDatabase/38.json
+            app/src/main/kotlin/com/metrolist/music/playback/MusicService.kt
+      - name: Python syntax and database fixture tests
+        run: |
+          python3 -m py_compile tools/visual/*.py
+          python3 tools/visual/check_music_fixture.py shared/schemas/com.metrolist.shared.db.MusicDatabase/69.json
+          python3 tools/visual/check_music_fixture.py legacy/app/schemas/com.metrolist.music.db.InternalDatabase/38.json
+          python3 tools/visual/legacy_audio_fixture.py legacy
+          grep -F 'VISUAL-TEST ONLY: exact synthetic IDs' legacy/app/src/main/kotlin/com/metrolist/music/playback/MusicService.kt

@@ -14,6 +14,7 @@ import traceback
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from PIL import Image, ImageDraw
+from music_fixture import populate, FIXTURE_IDS
 
 p = argparse.ArgumentParser()
 p.add_argument("--version", choices=("legacy", "kmp"), required=True)
@@ -83,6 +84,39 @@ def datastore(values):
         else: value = length_field(5, v.encode())
         out.extend(length_field(1, length_field(1, k.encode()) + length_field(2, value)))
     return bytes(out)
+
+def read_varint(data, offset):
+    value = 0
+    for shift in range(0, 70, 7):
+        assert offset < len(data), "Truncated DataStore varint"
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 127) << shift
+        if byte < 128:
+            return value, offset
+    raise AssertionError("Invalid DataStore varint")
+
+def replace_datastore_entry(data, key, value):
+    # Preferences proto has a repeated length-delimited map field. Preserve
+    # every unmodified entry byte-for-byte; never replace the whole settings file.
+    output = bytearray()
+    offset = 0
+    while offset < len(data):
+        start = offset
+        tag, offset = read_varint(data, offset)
+        assert tag == 10, "Unreviewed DataStore map field"
+        length, offset = read_varint(data, offset)
+        end = offset + length
+        assert end <= len(data), "Truncated DataStore entry"
+        entry = data[offset:end]
+        field, pos = read_varint(entry, 0)
+        assert field == 10, "Unreviewed DataStore map key"
+        size, pos = read_varint(entry, pos)
+        assert pos + size <= len(entry), "Truncated DataStore key"
+        if entry[pos:pos+size].decode() != key:
+            output.extend(data[start:end])
+        offset = end
+    return bytes(output) + datastore({key: value})
 
 def fixture():
     folder = out / "fixture"
@@ -454,18 +488,251 @@ def radio_popup(name, action=None):
         shell("input", "keyevent", "KEYCODE_BACK")
         time.sleep(1.5)
 
-def library_liked(name):
+# These labels and their pane positions are from the captured #24 UI trees.
+LIBRARY_FILTERS = (("Playlists",), ("Songs", "Titel", "Tracks"), ("Alben", "Albums"),
+                   ("Künstler", "Artists"), ("Podcasts",))
+LIKED_LABELS = ("Liked", "Songs, die ich mag", "Gelikte Songs", "Favorite songs", "Liked songs")
+TRACK_LABELS = tuple(f"Visual Fixture Track {i}" for i in range(1, 4))
+def right_content(x1,y1,x2,y2):
+    return x1 >= 640 and y1 >= 115
+def filter_region(x1,y1,x2,y2):
+    return x1 >= 640 and 115 <= y1 < 300
+def chip_labels(labels):
+    return tuple(labels) + tuple(label + ", chip" for label in labels)
+def visible_filters(root):
+    return [(group, node) for group in LIBRARY_FILTERS
+            if (node := next(nodes(root, chip_labels(group), filter_region), None)) is not None]
+def tap_node(n):
+    x1,y1,x2,y2 = bounds(n)
+    shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+    time.sleep(1.5)
+def scroll_right(up=False):
+    assert_display()
+    assert app_focused(), "Cannot scroll outside app"
+    start_y, end_y = (350, 630) if up else (630, 350)
+    shell("input", "swipe", "1000", str(start_y), "1000", str(end_y), "480")
+    time.sleep(1.2)
+def find_scrolling(labels, region=right_content, attempts=6):
+    for attempt in range(attempts):
+        try:
+            return wait_node(labels, region, seconds=4)
+        except AssertionError:
+            if attempt + 1 == attempts: raise
+            scroll_right()
+def library_root():
     open_tab("Bibliothek", ("Library",))
-    tap(("Liked", "Songs, die ich mag", "Favorite songs"), lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 150)
-    time.sleep(3)
-    # Verify a detail page (not just the parent tab or the library card).
-    data, root = xml()
-    chips = list(nodes(root, ("Playlists, chip", "Playlists", "Tracks, chip"),
-                       lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 110 and y2 < 300))
-    if chips:
-        raise AssertionError("Library filter row still visible; liked detail not confirmed")
-    capture(name, require=("Liked", "Songs, die ich mag", "Favorite songs", "Liked songs"),
-            region=lambda x1,y1,x2,y2: x1 >= 640 and y1 >= 110)
+    for attempt in range(5):
+        _, root = xml()
+        filters = visible_filters(root)
+        if len(filters) >= 3:
+            return root
+        # Legacy album/artist/song subfilters show only the selected removable chip.
+        if a.version == "legacy" and len(filters) == 1:
+            tap_node(filters[0][1])
+            continue
+        back = next(nodes(root, ("Back", "Zurück", "Navigate up"), filter_region), None)
+        if back is not None:
+            tap_node(back)
+        elif attempt < 2:
+            scroll_right(up=True)
+        else:
+            shell("input", "keyevent", "KEYCODE_BACK")
+            time.sleep(1.5)
+            assert app_focused(), "Back left tested app"
+            open_tab("Bibliothek", ("Library",))
+    raise AssertionError("Library filter row not reached")
+def library_item(labels, filters):
+    root = library_root()
+    # Do not mistake an album-card artist subtitle for the actual artist card.
+    # Always select the requested collection before resolving a target.
+    filter_node = next(nodes(root, chip_labels(filters), filter_region), None)
+    assert filter_node is not None, f"Missing library filter: {filters}"
+    parents = {child: parent for parent in root.iter() for child in parent}
+    current = filter_node
+    selected = False
+    for _ in range(4):
+        if current.get("selected") == "true" or current.get("checked") == "true":
+            selected = True
+            break
+        current = parents.get(current)
+        if current is None: break
+    if not selected:
+        tap_node(filter_node)
+    # Reject the secondary album "Liked" filter and the tab/header region.
+    def item_region(x1,y1,x2,y2):
+        return right_content(x1,y1,x2,y2) and y1 >= (300 if labels == LIKED_LABELS else 235)
+    target = find_scrolling(labels, item_region)
+    tap_node(target)
+
+def library_liked(name):
+    library_item(LIKED_LABELS, ("Playlists",))
+    wait_node(LIKED_LABELS, right_content)
+    _, root = xml()
+    assert len(visible_filters(root)) < 3, "Library filter row still visible; liked detail not confirmed"
+    capture(name, require=LIKED_LABELS, region=right_content)
+
+def liked_menu(name):
+    library_liked(name + "_detail")
+    before = popup_snapshot_count()
+    tap(("Mehr Optionen", "More options", "More actions", "Mehr Aktionen"), lambda x1,y1,x2,y2: x1 >= 640 and 115 <= y1 < 230)
+    try:
+        labels = ("Als Nächstes abspielen", "Play next",
+                  "Zur Warteschlange hinzufügen", "Add to queue",
+                  "An Schnellwahl anheften", "Pin to speed dial")
+        wait_node(labels)
+        require_popup_snapshot(name, before)
+        capture(name, require=labels, popup=True)
+        if name.startswith(("glass_zero_", "glass_off_")):
+            assert popup_snapshot_count() == before, "Blur drawn with glass or blur disabled"
+    finally:
+        shell("input", "keyevent", "KEYCODE_BACK")
+        time.sleep(1.5)
+
+def sleep_timer(name):
+    open_tab("Einstellungen", ("Settings",))
+    before = popup_snapshot_count()
+    tap(("Sleep-Timer",))
+    try:
+        wait_node(("Sleep timer", "Sleeptimer", "Schlaf-Timer"))
+        require_popup_snapshot(name, before)
+        capture(name, require=("Sleep timer", "Sleeptimer", "Schlaf-Timer"), popup=True)
+        if name.startswith(("glass_zero_", "glass_off_")):
+            assert popup_snapshot_count() == before, "Blur drawn with glass or blur disabled"
+    finally:
+        shell("input", "keyevent", "KEYCODE_BACK")
+        time.sleep(1.5)
+
+def seed_music_library():
+    # Only the freshly installed debug APK, after empty-player evidence.
+    shell("am", "force-stop", package)
+    host_db = out / "visual-fixture.db"
+    db_path = "databases/song.db"
+    host_db.write_bytes(adb("exec-out", "run-as", package, "cat", db_path))
+    wal_exists = shell("run-as", package, "ls", db_path + "-wal", check=False)
+    if wal_exists == db_path + "-wal":
+        Path(str(host_db) + "-wal").write_bytes(
+            adb("exec-out", "run-as", package, "cat", db_path + "-wal"))
+    audio = (out / "fixture" / "fixture.mp3").read_bytes()
+    if a.version == "kmp":
+        for song_id in FIXTURE_IDS:
+            seed_file(f"files/downloads/{song_id}.mp3", audio)
+    version = populate(host_db, package, len(audio))
+    if version == 69:
+        # The first empty-player launch has already run one-time DB like recovery.
+        # Reset only the marker in this isolated app, leaving all other preferences intact.
+        key = "databaseLikesRecoveryVersion"
+        preference_path = "files/datastore/settings.preferences_pb"
+        existing = adb("exec-out", "run-as", package, "cat", preference_path)
+        seed_file(preference_path, replace_datastore_entry(existing, key, 0))
+    seed_file(db_path, host_db.read_bytes())
+    shell("run-as", package, "rm", "-f", db_path + "-wal", db_path + "-shm")
+    print(f"Seeded synthetic music library schema {version}", flush=True)
+
+def music_detail(name, filters, title, *, track_required=True):
+    library_item((title,), filters)
+    wait_node((title,), right_content)
+    _, root = xml()
+    assert len(visible_filters(root)) < 3, "Library filter row still visible; detail not confirmed"
+    capture(name, require=(title,), region=right_content)
+    if track_required:
+        # Legacy album artwork and KMP artist headers occupy a full viewport.
+        # Keep the header screenshot, then capture actual track rows separately.
+        find_scrolling(TRACK_LABELS)
+        capture(name + "_tracks", require=TRACK_LABELS, region=right_content)
+    shell("input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1.5)
+
+def playing_position():
+    # Match the app-owned session, not a radio/system session or a UI mock.
+    dump = shell("dumpsys", "media_session")
+    for block in re.split(r"(?m)(?=^\s*package=)", dump):
+        if not re.search(r"(?m)^\s*package=" + re.escape(package) + r"\s*$", block):
+            continue
+        match = re.search(r"state=PlaybackState\s*\{state=3,\s*position=(\d+)", block)
+        if match:
+            return int(match.group(1))
+    return None
+
+def wait_playing_progress(name):
+    deadline = time.monotonic() + 40
+    initial = None
+    samples = []
+    while time.monotonic() < deadline:
+        session_position = playing_position()
+        pos = None
+        # Some MediaSession implementations publish position only on state changes.
+        # Require PLAYING plus an actual changing elapsed-time label on the left pane.
+        if session_position is not None:
+            try:
+                _, root = xml()
+                times = []
+                for node in root.iter("node"):
+                    x1, y1, x2, y2 = bounds(node)
+                    match = re.fullmatch(r"(\d{1,2}):(\d{2})", node.get("text", ""))
+                    if match and x2 <= 660 and y1 >= 450 and x1 < 320:
+                        minutes, seconds = map(int, match.groups())
+                        if seconds < 60:
+                            times.append((y1, x1, (minutes * 60 + seconds) * 1000))
+                if times:
+                    pos = max(times, key=lambda t: (t[0], -t[1]))[2]
+            except (RuntimeError, ET.ParseError, subprocess.TimeoutExpired):
+                pass
+        samples.append(pos)
+        if pos is not None:
+            if initial is None:
+                initial = pos
+            elif pos >= initial + 500:
+                (out / (name + "-playback.json")).write_text(json.dumps(samples))
+                return
+        time.sleep(2)
+    (out / (name + "-playback.json")).write_text(json.dumps(samples))
+    raise AssertionError("App media session never confirmed advancing playback")
+
+def music_playback():
+    library_liked("music_liked_detail")
+    right = lambda x1,y1,x2,y2: x1 >= 590 and y1 >= 150
+    left = lambda x1,y1,x2,y2: x2 <= 660
+    first = find_scrolling(TRACK_LABELS, right)
+    _, root = xml()
+    visible = sorted(nodes(root, TRACK_LABELS, right), key=lambda node: bounds(node)[1])
+    first = visible[0] if visible else first
+    initial = next(t for t in (first.get("text"), first.get("content-desc")) if t in TRACK_LABELS)
+    remaining = tuple(t for t in TRACK_LABELS if t != initial)
+    tap_node(first)
+    wait_node((initial,), left, seconds=45)
+    wait_playing_progress("music_player")
+    open_tab("Warteschlange", ("Queue",))
+    for title in remaining:
+        wait_node((title,), right)
+    capture("music_queue", require=remaining, region=right)
+    capture("music_player", require=(initial,), region=left)
+    tap(("Nächster Titel", "Next"), left)
+    wait_node(remaining, left)
+    wait_playing_progress("music_skip")
+    capture("music_skip", require=remaining, region=left)
+    # Fixed cover centre in the locked 1280x720 vehicle profile.
+    shell("input", "tap", "320", "210")
+    lyrics_labels = ("Visual fixture line one", "Visual fixture line two")
+    try:
+        wait_node(lyrics_labels, left, seconds=8 if a.version == "legacy" else 30)
+    except AssertionError:
+        if a.version != "legacy":
+            raise
+        # The legacy Thumbnail has its own double-tap pointer handler;
+        # the surrounding clickable cover pane is the legacy lyrics target.
+        # Record the centre-tap miss rather than silently treating it as success.
+        (out / "legacy-cover-centre-tap.txt").write_text("Lyrics text not exposed after centre tap; trying surrounding clickable pane.\n")
+        shell("input", "tap", "45", "210")
+        wait_node(lyrics_labels, left, seconds=30)
+    capture("music_lyrics", require=("Visual fixture line one", "Visual fixture line two"), region=left)
+    if a.version == "kmp":
+        tap(("Zurück zum Cover",), left)
+    else:
+        shell("input", "tap", "45", "210")
+    time.sleep(2)
+    _, root = xml()
+    assert not list(nodes(root, ("Visual fixture line one", "Visual fixture line two"), left)), "Lyrics did not close"
+    capture("music_cover_return", require=remaining, region=left)
 
 def glass_subviews(state):
     scenario(f"glass_{state}_radio_add", lambda: dialog(f"glass_{state}_radio_add"))
@@ -476,6 +743,8 @@ def glass_subviews(state):
     scenario(f"glass_{state}_history", lambda: basic_tab("Hörverlauf", ("History",), f"glass_{state}_history",
              ("Local", "Listening history", "Hörverlauf", "History", "No play history yet")))
     if a.version == "kmp":
+        scenario(f"glass_{state}_liked_menu", lambda: liked_menu(f"glass_{state}_liked_menu"))
+        scenario(f"glass_{state}_sleep_timer", lambda: sleep_timer(f"glass_{state}_sleep_timer"))
         scenario(f"glass_{state}_settings", lambda: basic_tab("Einstellungen", ("Settings",),
                  f"glass_{state}_settings", ("Dudu7-Oberfläche",)))
 
@@ -508,6 +777,12 @@ try:
     adb("logcat","-c")
     start()
     scenario("empty_queue", empty_queue)
+    seed_music_library()
+    start()
+    scenario("music_playlist", lambda: music_detail("music_playlist", ("Playlists",), "Visual Fixture Playlist"))
+    scenario("music_album", lambda: music_detail("music_album", ("Alben", "Albums"), "Visual Fixture Album"))
+    scenario("music_artist", lambda: music_detail("music_artist", ("Künstler", "Artists"), "Visual Fixture Artist"))
+    scenario("music_playback_flow", music_playback)
     scenario("radio_list", radio_list)
     scenario("radio_grid", radio_grid)
     scenario("radio_red", lambda: station("radio_red", "Fixture Red"))

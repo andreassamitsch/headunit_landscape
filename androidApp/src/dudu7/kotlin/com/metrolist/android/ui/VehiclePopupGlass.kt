@@ -104,7 +104,7 @@ private suspend fun captureHost(window: Window, radiusPx: Float): HostSnapshot? 
 }
 
 @Composable
-private fun popupBackdrop(glass: VehiclePopupGlass, shape: Shape): Modifier {
+internal fun popupBackdrop(glass: VehiclePopupGlass, shape: Shape): Modifier {
     val density = LocalDensity.current.density
     val snapshot by produceState<HostSnapshot?>(null, glass.host, glass.blurDp, density) {
         value = null

@@ -40,11 +40,17 @@ import coil3.compose.AsyncImage
 import com.metrolist.android.R
 import com.metrolist.android.listentogether.AndroidListenTogetherManager
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import com.metrolist.android.ui.player.MusicVideoSurface
 import com.metrolist.shared.ui.components.LocalCompactVehiclePlaylist
 import com.metrolist.shared.ui.components.SleepTimerDialog
+import com.metrolist.shared.ui.components.LocalPopupBackdropProvider
+import com.metrolist.shared.ui.components.PopupBackdropProvider
 import com.metrolist.android.playback.Dudu7RadioRegistry
 import com.metrolist.android.playback.Dudu7WebRadioHost
 import com.metrolist.android.playback.Dudu7WebRadioState
@@ -249,12 +255,14 @@ internal fun Dudu7VehicleScaffold(
     val videoResource by connection.videoPlaybackResource.collectAsState()
     val videoActive = ui.isVideoModeActive && videoVisible
     val showVideo = !isRadio && videoActive && videoResource?.hasVideo == true
-    val videoAvailable = !isRadio && !AndroidListenTogetherManager.isGuestPlaybackLocked &&
-        Settings.shared.musicVideoPlaybackEnabled && song != null &&
-        (ui.isVideoAvailable || ui.isVideoModeActive)
+    val videoAvailable = dudu7CanToggleVideo(
+        isRadio = isRadio, isGuest = AndroidListenTogetherManager.isGuestPlaybackLocked,
+        enabled = Settings.shared.musicVideoPlaybackEnabled, hasSong = song != null,
+        available = ui.isVideoAvailable, active = ui.isVideoModeActive, resolving = ui.isVideoModeResolving,
+    )
     val canCoverSeek by rememberUpdatedState(!isRadio && duration > 0 && song?.isLive != true &&
         videoResource?.isLive != true && !AndroidListenTogetherManager.isGuestPlaybackLocked)
-    val toggleVideo by rememberUpdatedState<(() -> Unit)?>(if (videoAvailable && !ui.isVideoModeResolving) {
+    val toggleVideo by rememberUpdatedState<(() -> Unit)?>(if (videoAvailable) {
         { connection.setVideoMode(!videoActive) }
     } else null)
     var updateRequest by rememberSaveable { mutableStateOf(0) }
@@ -322,7 +330,19 @@ internal fun Dudu7VehicleScaffold(
         blurDp = prefs.blur,
         tint = paneColors.surfaceContainerHigh,
     ) else null
-    CompositionLocalProvider(LocalVehiclePopupGlass provides popupGlass) {
+    val sharedBackdrop = remember(popupGlass) {
+        popupGlass?.takeIf { it.blurDp > 0 }?.let { glass ->
+            object : PopupBackdropProvider {
+                @Composable
+                override fun backdrop(shape: androidx.compose.ui.graphics.Shape): Modifier =
+                    popupBackdrop(glass, shape)
+            }
+        }
+    }
+    CompositionLocalProvider(
+        LocalVehiclePopupGlass provides popupGlass,
+        LocalPopupBackdropProvider provides sharedBackdrop,
+    ) {
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().onGloballyPositioned {
         backdropSize = it.size
         backdropOrigin = it.positionInRoot()
@@ -402,6 +422,13 @@ internal fun Dudu7VehicleScaffold(
                         }
                         if (!isRadio && song != null) {
                             Box(Modifier.matchParentSize()
+                                .semantics {
+                                    contentDescription = if (showVideo) "Musikvideo" else "Albumcover"
+                                    onClick(label = "Liedtext anzeigen") { showLyrics = true; true }
+                                    if (videoAvailable) onLongClick(label = if (videoActive) "Zum Cover wechseln" else "Musikvideo anzeigen") {
+                                        toggleVideo?.let { it(); true } ?: false
+                                    }
+                                }
                                 .pointerInput(song?.id) {
                                     detectTapGestures(
                                         onTap = { showLyrics = true },

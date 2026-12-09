@@ -13,8 +13,9 @@ required = ["empty_queue","radio_list","radio_grid","radio_red","radio_blue","ra
 glass_states = ("zero", "mid", "full", "off")
 required += [f"glass_{state}_{area}" for state in glass_states
              for area in ("radio_add", "radio_menu", "radio_edit", "radio_delete", "liked", "history")]
+required += ["music_playlist", "music_playlist_tracks", "music_album", "music_album_tracks", "music_artist", "music_artist_tracks", "music_player", "music_queue", "music_skip", "music_lyrics", "music_cover_return"]
 required += ["radio_red_active_grid", "radio_blue_active_grid", "glass_mid", "glass_blur_only", "glass_blur_only_radio_menu", "glass_blur_only_radio_edit"]
-kmp_only = ["vehicle_settings"] + [f"glass_{state}_settings" for state in glass_states]
+kmp_only = ["vehicle_settings"] + [f"glass_{state}_{area}" for state in glass_states for area in ("settings", "sleep_timer", "liked_menu")]
 def load(folder):
     f = folder / "result.json"
     return json.loads(f.read_text())["scenarios"] if f.is_file() else {}
@@ -46,7 +47,13 @@ for name in required:
     else:
         missing.append(name)
     report.append(f"| {name} | {ls} | {rs} | {metric} |")
-report += ["","## KMP-only deliberate change: settings tab"]
+for version, folder in (("legacy", old), ("kmp", new)):
+    for name in ("music_player", "music_skip"):
+        evidence = folder / (name + "-playback.json")
+        samples = [v for v in json.loads(evidence.read_text()) if v is not None] if evidence.is_file() else []
+        if len(samples) < 2 or max(samples[1:]) < samples[0] + 500:
+            missing.append(f"{version}:{name} advancing playback")
+report += ["","## KMP-only capture paths: settings, sleep timer and collection menu"]
 for name in kmp_only:
     status = right.get(name,{}).get("status","missing")
     report.append(f"- {name}: {status}")
@@ -57,7 +64,7 @@ for name in kmp_only:
 report += ["", "## Glass state triptychs (manual review required)"]
 for version, folder, records in (("legacy",old,left),("kmp",new,right)):
     areas = ["radio_add","radio_menu","radio_edit","radio_delete","liked","history"]
-    if version == "kmp": areas.append("settings")
+    if version == "kmp": areas.extend(("settings", "sleep_timer"))
     for area in areas:
         names = [f"glass_{state}_{area}" for state in glass_states]
         if not all(records.get(n,{}).get("status") == "captured" and (folder/(n+".png")).is_file() for n in names):
@@ -89,7 +96,7 @@ for version, folder, records in (("legacy",old,left),("kmp",new,right)):
         panel.save(out/filename)
         report.append(f"- {filename}")
 report += [
-           "", "## Not covered by this first pass", "Real FM/FYT/RDS, physical input and GPU-specific behavior; authenticated YTM songs, populated music queue and playlists, lyrics/video and deep navigation need additional deterministic fixtures and assertions. No release approval.",
+           "", "## Not covered by this first pass", "Real FM/FYT/RDS, physical input and GPU-specific behavior; Authenticated YTM playback, real video stream resolution/long-press switching and hardware FM remain outside this offline fixture. The legacy visual-test APK uses a synthetic audio resolver; KMP uses the existing local download resolver. Queue and lyrics require actual playback evidence. Neither debug APK is a release candidate. No release approval.",
            "", "## Required evidence missing", ", ".join(missing) if missing else "None for this expanded capture scope. Manual visual review of all matched pairs and glass state triptychs remains required."]
 body="\n".join(report)+"\n"
 (out/"report.md").write_text(body)

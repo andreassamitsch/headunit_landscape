@@ -176,6 +176,7 @@ fun ModalBottomSheet(
                             contentWindowInsets().only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                         ),
                     content = {
+                        val backdrop = LocalPopupBackdropProvider.current?.backdrop(shape)
                         Surface(
                             modifier =
                                 modifier
@@ -216,11 +217,11 @@ fun ModalBottomSheet(
                                             scope.launch { sheetState.show() }
                                             true
                                         }
-                                    },
+                                    }.then(backdrop ?: Modifier),
                             shape = shape,
-                            color = containerColor,
+                            color = if (backdrop != null) Color.Transparent else containerColor,
                             contentColor = contentColor,
-                            tonalElevation = tonalElevation,
+                            tonalElevation = if (backdrop != null) 0.dp else tonalElevation,
                         ) {
                             Column(
                                 Modifier

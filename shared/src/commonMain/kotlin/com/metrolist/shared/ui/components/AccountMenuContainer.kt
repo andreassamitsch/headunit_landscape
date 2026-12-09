@@ -46,11 +46,12 @@ internal fun AccountMenuContainer(
     color: Color,
     content: @Composable () -> Unit,
 ) {
+    val backdrop = LocalPopupBackdropProvider.current?.backdrop(shape)
     Box(
         modifier
             .popupMotion()
             .shadow(6.dp, shape)
-            .background(color, shape)
+            .then(backdrop ?: Modifier.background(color, shape))
             .semantics { isTraversalGroup = true }
             .pointerInput(Unit) { detectTapGestures {} },
     ) {

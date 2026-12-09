@@ -1,13 +1,16 @@
 name: Dudu7 KMP visual parity
 on:
   push:
-    branches: [feature/kmp-visual-parity-244, fix/kmp-empty-player-246, feature/kmp-glass-coverage-249, fix/kmp-radio-contrast-251, fix/kmp-popup-blur-253, fix/kmp-popup-contrast-255, fix/kmp-radio-logo-actions-257]
+    branches: [feature/kmp-visual-parity-244, fix/kmp-empty-player-246, feature/kmp-glass-coverage-249, fix/kmp-radio-contrast-251, fix/kmp-popup-blur-253, fix/kmp-popup-contrast-255, fix/kmp-radio-logo-actions-257, feature/kmp-integrated-parity]
+    paths-ignore:
+      - '.github/workflows/dudu7-visual-evidence.yml'
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: dudu7-visual-parity-244
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   capture:
     name: Capture ${{ matrix.version }}
@@ -46,6 +49,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/feature/kmp-visual-parity-244' }}
+      - name: Verify SQLite fixture including copied Android WAL before APK build
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile policy/tools/visual/*.py
+          if [[ "${{ matrix.version }}" == legacy ]]; then
+            python3 policy/tools/visual/check_music_fixture.py source/app/schemas/com.metrolist.music.db.InternalDatabase/38.json
+          else
+            python3 policy/tools/visual/check_music_fixture.py source/shared/schemas/com.metrolist.shared.db.MusicDatabase/69.json
+          fi
       - name: Prepare visual fixture and enable KVM
         shell: bash
         run: |
@@ -83,7 +96,63 @@ jobs:
             ffmpeg -version | sed -n '1p'
             echo 'Visual preflight complete'
           } 2>&1 | tee results/preflight.log
+      # Reuse only the pinned #26 artifacts if all APK-relevant tree entries
+      # are identical. An expired or invalid artifact falls back to compilation.
+      - uses: actions/checkout@v6
+        with:
+          ref: d806b8b5b55a7cc9ca5ecdbcb6bdb590ce317364
+          path: apk-baseline
+          persist-credentials: false
+          sparse-checkout: tools/visual
+      - name: Check APK source compatibility
+        id: compatibility
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+          allowed = {
+              "tools/visual/capture.py", "tools/visual/music_fixture.py",
+              "tools/visual/check_music_fixture.py", "tools/visual/compare.py",
+              ".github/workflows/dudu7-visual-evidence.yml",
+              ".github/workflows/dudu7-kmp-visual-parity.yml",
+          }
+          def tree(repo):
+              entries = subprocess.check_output(["git", "-C", repo, "ls-tree", "-r", "-z", "HEAD"]).split(b"\0")
+              return {entry for entry in entries if entry and entry.split(b"\t", 1)[1].decode() not in allowed}
+          compatible = tree("policy") == tree("apk-baseline")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"compatible={str(compatible).lower()}\n")
+          print("APK-relevant tree identical:", compatible)
+          PY
+      - name: Retrieve compatible isolated APK from run 26
+        id: restore_apk
+        if: steps.compatibility.outputs.compatible == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v6
+        with:
+          run-id: 48152238009
+          github-token: ${{ github.token }}
+          name: visual-test-apk-${{ matrix.version }}-48152238009
+          path: test-apk/
+      - name: Validate recovered APK
+        id: apk_reuse
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.restore_apk.outcome }}" == success && -s test-apk/visual.apk && -s test-apk/badging.txt ]] && unzip -tq test-apk/visual.apk >/dev/null; then
+            tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+            "$tools/aapt" dump badging test-apk/visual.apk > test-apk/verified-badging.txt
+            if cmp -s test-apk/badging.txt test-apk/verified-badging.txt; then
+              echo "reused=true" >> "$GITHUB_OUTPUT"
+              echo "Reused APK from run 48152238009; source compatibility and APK badging verified"
+              sha256sum test-apk/visual.apk | tee results/reused-apk.sha256
+              exit 0
+            fi
+          fi
+          echo "reused=false" >> "$GITHUB_OUTPUT"
+          rm -rf test-apk/
       - name: Build isolated x86_64 visual-test APK (never release)
+        if: steps.apk_reuse.outputs.reused != 'true'
         env:
           VERSION: ${{ matrix.version }}
           SENTRY_IGNORE_ERRORS: 'true'
@@ -103,6 +172,7 @@ jobs:
           assert s.count(old) == 1
           p.write_text(s.replace(old, 'abiFilters += listOf("x86_64")'))
           PY
+            python3 ../policy/tools/visual/legacy_audio_fixture.py .
             export METROLIST_APPLICATION_ID=com.metrolist.music
             export METROLIST_APP_NAME="Dudu7 Visual Test"
             export METROLIST_DEBUG_KEYSTORE_PATH=visual-test.keystore
@@ -120,7 +190,7 @@ jobs:
           assert s.count(old) == 1
           p.write_text(s.replace(old, old + '\n        ndk { abiFilters += listOf("x86_64") }'))
           PY
-            bash ../policy/tools/visual/build_with_cache.sh :androidApp:assembleDebug -Pdudu7Preview=true
+            bash ../policy/tools/visual/build_with_cache.sh :androidApp:assembleDebug :androidApp:testDebugUnitTest --tests com.metrolist.android.ui.Dudu7CoverPolicyTest -Pdudu7Preview=true
             apk=$(find androidApp/build/outputs/apk/debug -type f -name '*.apk' | head -n 1)
           fi
           test -s "$apk"
@@ -135,6 +205,12 @@ jobs:
           sed -n '1,4p' "$GITHUB_WORKSPACE/test-apk/badging.txt"
           ./gradlew --stop || true
           find . -type d -name build -prune -exec rm -rf {} +
+      - name: Retain isolated debug APK for repeat tests
+        uses: actions/upload-artifact@v6
+        with:
+          name: visual-test-apk-${{ matrix.version }}-${{ github.run_id }}
+          path: test-apk/
+          retention-days: 3
       - name: Preserve APK metadata
         run: mkdir -p results && cp test-apk/badging.txt results/
       - name: Start API 33 emulator and capture real app screens
