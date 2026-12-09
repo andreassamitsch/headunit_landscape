@@ -1,7 +1,7 @@
 name: KMP migration 215 - isolated import and preview gate
 on:
   push:
-    branches: [feature/kmp-migration-215]
+    branches: [feature/kmp-migration-215, feature/kmp-integrated-parity]
     paths: ['.github/workflows/kmp-migration-215.yml', 'androidApp/**', 'shared/**', 'tools/verify_dudu7_candidate.py', 'tools/test_verify_dudu7_candidate.py', 'tools/ci/**', 'gradle/**', 'gradle.properties', 'settings.gradle.kts', 'build.gradle.kts']
   workflow_dispatch:
 permissions:
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   import:
-    if: github.ref == 'refs/heads/feature/kmp-migration-215'
+    if: github.ref == 'refs/heads/feature/kmp-migration-215' || (github.ref == 'refs/heads/feature/kmp-integrated-parity' && github.event_name == 'push' && contains(github.event.head_commit.message, '[dudu7-integrated-updater-test]'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -39,6 +39,8 @@ jobs:
             echo "commit=$bootstrap" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # Never bootstrap or rewrite an integrated candidate branch.
+          test "$GITHUB_REF_NAME" = "$branch"
           git fetch --no-tags https://github.com/MetrolistGroup/Metrolist.git refs/tags/v14.1.0
           test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$upstream"
           git config user.name 'github-actions[bot]'
@@ -257,7 +259,7 @@ jobs:
         run: rm -f "$RUNNER_TEMP/dudu7-legacy-test.keystore"
   publish-requested-device-test:
     needs: [import, build]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/kmp-migration-215' && contains(github.event.head_commit.message, '[dudu7-updater-test-242]')
+    if: github.event_name == 'push' && ((github.ref == 'refs/heads/feature/kmp-migration-215' && contains(github.event.head_commit.message, '[dudu7-updater-test-242]')) || (github.ref == 'refs/heads/feature/kmp-integrated-parity' && contains(github.event.head_commit.message, '[dudu7-integrated-updater-test]')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -286,7 +288,9 @@ jobs:
           sha="$CANDIDATE_SHA"
           run="$GITHUB_RUN_ID"
           test "$sha" = "$GITHUB_SHA"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feature/kmp-migration-215" --jq .object.sha)" = "$sha"
+          branch="$GITHUB_REF_NAME"
+          case "$branch" in feature/kmp-migration-215|feature/kmp-integrated-parity) ;; *) exit 1 ;; esac
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)" = "$sha"
           mapfile -t apks < <(find candidate -type f -name metrolist-dudu7-device-test.apk)
           test "${#apks[@]}" -eq 1
           apk="${apks[0]}"
@@ -312,11 +316,16 @@ jobs:
             echo "Release already exists; inspect it rather than overwriting."
             exit 1
           fi
-          printf '%s\n' 'Gerätetest-Prerelease, ausdrücklich zur Bereitstellung im integrierten dudu7-Updater angefordert. Alle CI-Builds und Unit-Tests erfolgreich; tatsächlicher Gerätetest der neuen Änderungen (dynamische Artwork-Farben) steht aus. Vor Upgrade Backup empfohlen. Main bleibt unverändert.' > /tmp/release-notes.md
-          printf '\n\nSource: %s\nCI run: %s\nIssues: #242 #243\n' "$sha" "$run" >> /tmp/release-notes.md
+          if [[ "$branch" == feature/kmp-integrated-parity ]]; then
+            printf '%s\n' 'Gerätetest-Prerelease des integrierten Oberflächenstands, ausdrücklich für den Updater angefordert. Original-, Standard- und Dudu7-Builds sowie Unit-Tests bestanden. Vollständige visuelle Abnahme, reale Wiedergabe/Hardware, FM/FYT und Gerätetest weiterhin offen. Popup-Blur verwendet ein statisches Hintergrundbild während des geöffneten Popups. Vor Upgrade Backup empfohlen. Main bleibt unverändert.' > /tmp/release-notes.md
+            printf '\n\nSource: %s\nCI run: %s\nPR: #260\nIssues: #244 #249 #259 #261\n' "$sha" "$run" >> /tmp/release-notes.md
+          else
+            printf '%s\n' 'Gerätetest-Prerelease, ausdrücklich zur Bereitstellung im integrierten dudu7-Updater angefordert. Alle CI-Builds und Unit-Tests erfolgreich; tatsächlicher Gerätetest der neuen Änderungen (dynamische Artwork-Farben) steht aus. Vor Upgrade Backup empfohlen. Main bleibt unverändert.' > /tmp/release-notes.md
+            printf '\n\nSource: %s\nCI run: %s\nIssues: #242 #243\n' "$sha" "$run" >> /tmp/release-notes.md
+          fi
           # Draft until all verified files are uploaded. Existing updater skips drafts.
           gh release create "$tag" "$apk" verified/dudu7-update.json "verified/$(basename "$apk").sha256" -R "$GITHUB_REPOSITORY" --target "$sha" --draft --prerelease --title "MetroList dudu7 $version ($code)" --notes-file /tmp/release-notes.md
           gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,assets | jq -e '.isDraft and ([.assets[].name] | sort) == ["dudu7-update.json","metrolist-dudu7-device-test.apk","metrolist-dudu7-device-test.apk.sha256"]' >/dev/null
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feature/kmp-migration-215" --jq .object.sha)" = "$sha"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)" = "$sha"
           gh release edit "$tag" -R "$GITHUB_REPOSITORY" --draft=false
           gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,url,assets
